@@ -90,17 +90,23 @@ final class SnapshotBuilder {
         }
 
         var server = cpu.getLevel() != null ? cpu.getLevel().getServer() : null;
-        Set<AEKey> keys = new LinkedHashSet<>();
+        // Same numbers as logic.getPendingOutputs(k), but that walks every task for every key (steps x keys).
+        // Adding them up while going through the steps keeps huge jobs cheap (every task is a tracked step, see above).
+        long[] pending = new long[jt.keys.size()];
         Perf.lap("structure");
         for (var pt : jt.patterns.values()) {
             var tp = tasks.get(pt.details);
             long remainingRuns = tp == null ? 0 : ((TaskProgressAccessor) tp).ae2lattice$getValue();
 
+            if (remainingRuns != 0) {
+                for (int i = 0; i < pt.outputKeys.length; i++) pending[pt.outputKeys[i]] += pt.outputAmounts[i] * remainingRuns;
+            }
+
             // AE2's own bookkeeping: how much of this step's output is currently out in machines.
             var primary = pt.details.getPrimaryOutput();
             long inMachines = primary == null ? 0 : logic.getWaitingFor(primary.what());
             if (inMachines <= 0) {
-                pt.inflight.clear(); // nothing can be in flight; drop stale attribution data
+                pt.dropInflight(); // nothing can be in flight; drop stale attribution data
                 pt.lastOutputTick = now; // the "no output since" clock only runs while something is out
             }
 
@@ -150,31 +156,20 @@ final class SnapshotBuilder {
             d.states.add(new PatternState(pt.id, remainingRuns, inMachines,
                     (int) Math.min(Integer.MAX_VALUE, since), machines,
                     otherCpuFirst ? cpuName(servedBy) : null));
-
-            for (var o : pt.details.getOutputs()) if (o != null) keys.add(o.what());
-            for (var in : pt.details.getInputs()) {
-                var poss = in.getPossibleInputs();
-                if (poss.length > 0) keys.add(poss[0].what());
-            }
         }
 
         Perf.lap("keyset");
         var all = new KeyCounter();
         logic.getAllItems(all);
-        for (var e : all) keys.add(e.getKey());
-        if (d.finalOutput != null) keys.add(d.finalOutput.what());
-
-        // Same numbers as logic.getPendingOutputs(k), but that walks every task for every key (steps x keys).
-        // Adding them up in one pass over the tasks keeps huge jobs cheap.
-        var pending = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey>(tasks.size() * 2);
-        for (var e : tasks.entrySet()) {
-            long runs = ((TaskProgressAccessor) e.getValue()).ae2lattice$getValue();
-            for (var o : e.getKey().getOutputs()) if (o != null) pending.addTo(o.what(), o.amount() * runs);
+        Set<AEKey> extra = new LinkedHashSet<>(); // in the CPU, but not made or used by any step
+        for (var e : all) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        if (d.finalOutput != null && !jt.hasKey(d.finalOutput.what())) extra.add(d.finalOutput.what());
+        Perf.lap("items");
+        for (int i = 0; i < pending.length; i++) {
+            var k = jt.keys.get(i);
+            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending[i]));
         }
-        Perf.lap("pending");
-        for (var k : keys) {
-            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending.getLong(k)));
-        }
+        for (var k : extra) d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), 0));
         Perf.lap("amounts");
         if (VERIFY) verifyPending(logic, d);
 
@@ -264,14 +259,7 @@ final class SnapshotBuilder {
         var grid = cpu.getGrid();
         if (grid == null || !(grid.getCraftingService() instanceof CraftingService cs)) return;
         for (var key : waiting) {
-            boolean known = false;
-            for (var pt : jt.patterns.values()) {
-                if (pt.produces(key)) {
-                    known = true;
-                    break;
-                }
-            }
-            if (known) continue;
+            if (jt.producers.containsKey(key)) continue;
             for (var pattern : cs.getCraftingFor(key)) {
                 jt.track(pattern);
                 break;

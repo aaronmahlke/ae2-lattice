@@ -133,6 +133,7 @@ public final class ServerHooks {
         SUBS.clear();
         LatticeTracker.clear();
         MachineReads.clear();
+        MachineResolver.clearCache();
     }
 
     private ServerHooks() {}
