@@ -178,6 +178,10 @@ public final class LatticeBench {
                         state = 3;
                         return;
                     }
+                    if (VideoBench.wanted()) {
+                        state = 4;
+                        return;
+                    }
                     out.append("\n=== ").append(DevMode.param("label", "run")).append("  ")
                             .append(java.time.LocalDateTime.now().withNano(0)).append('\n')
                             .append("steps ").append(StressRig.expectedSteps).append(" (")
@@ -227,6 +231,11 @@ public final class LatticeBench {
                 case 3 -> {
                     if (!ChaosBench.tick()) return;
                     write(ChaosBench.result());
+                    finish();
+                }
+                case 4 -> {
+                    if (!VideoBench.tick()) return;
+                    write("video done: " + DevMode.param("video", "") + "\n");
                     finish();
                 }
                 default -> {}
