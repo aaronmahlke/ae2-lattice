@@ -84,7 +84,7 @@ public final class SnapshotDelta {
             for (var k : full.keys) {
                 var old = keys.get(k.key());
                 if (old != null && old.stored() == k.stored() && old.active() == k.active()
-                        && old.pending() == k.pending()) continue;
+                        && old.pending() == k.pending() && old.missing() == k.missing()) continue;
                 keys.put(k.key(), k);
                 d.keys.add(k);
             }

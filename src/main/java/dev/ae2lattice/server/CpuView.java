@@ -60,6 +60,11 @@ public interface CpuView {
 
     long waitingFor(AEKey key);
 
+    /** What the job was started without and still waits for. */
+    default long missing(AEKey key) {
+        return 0;
+    }
+
     /** Slow (walks every task); only for checking our own numbers. */
     long pendingOutputs(AEKey key);
 

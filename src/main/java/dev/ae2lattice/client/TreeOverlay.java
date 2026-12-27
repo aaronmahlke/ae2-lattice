@@ -209,6 +209,20 @@ public final class TreeOverlay {
         return cards.visible().size() + " cards";
     }
 
+    /** Shows the first item the job is missing. */
+    static boolean benchMissing(float z) {
+        var m = ClientState.MODEL;
+        for (var n : m.nodes) {
+            var ks = m.keys.get(n.key);
+            if (ks == null || ks.missing() <= 0 || m.statusNow(n) != Status.STALLED) continue;
+            zoom = z;
+            camX = n.x - (gx1 - gx0) / zoom / 2;
+            camY = n.y - (gy1 - gy0) / zoom / 2;
+            return true;
+        }
+        return false;
+    }
+
     static int benchHoverMisses() {
         return cards.hoverMisses(level, zoom);
     }
@@ -589,7 +603,7 @@ public final class TreeOverlay {
         lx = legend(g, font, lx, ly, Cards.mix(theme.queued, theme.farQueued, strong), "Queued");
         lx = legend(g, font, lx, ly, Cards.mix(theme.scheduled, theme.farScheduled, strong), "To do");
         lx = legend(g, font, lx, ly, Cards.mix(theme.available, theme.farAvailable, strong), "Ready in CPU");
-        legend(g, font, lx, ly, Cards.mix(theme.stalled, theme.farStalled, strong), "Machine problem");
+        legend(g, font, lx, ly, Cards.mix(theme.stalled, theme.farStalled, strong), "Problem");
         String hint = "Drag · Scroll · Click machine";
         g.drawString(font, hint, px1 - 8 - font.width(hint), ly, theme.hint, false);
 
@@ -622,14 +636,14 @@ public final class TreeOverlay {
         if (!model.hasJob || d == null) return font.width("Crafting Status") <= room ? "Crafting Status" : "";
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(d.elapsedNanos) + (Util.getMillis() - model.lastUpdateMs);
         String time = fmtDuration(elapsedMs);
-        boolean problem = model.anyProblem();
+        boolean machine = model.anyProblem(), problem = machine || model.anyMissing();
         for (int form = 0; form < 4; form++) {
             String s = switch (form) {
                 case 0, 1 -> "Crafting Status · running " + time;
                 case 2 -> "running " + time;
                 default -> time;
             };
-            if (problem) s += theme.codeProblem + (form == 0 ? "  ⚠ machine problem" : "  ⚠");
+            if (problem) s += theme.codeProblem + (form == 0 ? "  ⚠ " + (machine ? "machine problem" : "items missing") : "  ⚠");
             if (font.width(s) <= room) return s;
         }
         return problem && font.width("⚠") <= room ? theme.codeProblem + "⚠" : "";
@@ -1018,6 +1032,7 @@ public final class TreeOverlay {
         } else if (ks != null && ks.stored() > 0) {
             lines.add(fmt(n.key, ks.stored()) + " ready");
         }
+        if (ks != null && ks.missing() > 0) lines.add(0, theme.codeProblem + fmt(n.key, ks.missing()) + " missing");
         long inMachines = s != null ? s.inMachines() : ks != null ? ks.active() : 0;
         var problem = model.hasProblem(s) ? s.problem() : null;
         if (problem != null) lines.add(theme.codeProblem + theme.readable(problemText(problem)));
@@ -1273,6 +1288,9 @@ public final class TreeOverlay {
         out.add(n.key.getDisplayName().copy().withStyle(ChatFormatting.WHITE));
         var ks = model.keys.get(n.key);
         if (ks != null) {
+            if (ks.missing() > 0) {
+                out.add(Component.literal("⚠ " + fmt(n.key, ks.missing()) + " missing in ME storage").withStyle(ChatFormatting.RED));
+            }
             if (ks.stored() > 0) out.add(Component.literal(fmt(n.key, ks.stored()) + " ready").withStyle(ChatFormatting.GRAY));
             if (ks.active() > 0) out.add(Component.literal(fmt(n.key, ks.active()) + " in machine").withStyle(ChatFormatting.GREEN));
             if (ks.pending() > 0) out.add(Component.literal(fmt(n.key, ks.pending()) + " to do").withStyle(ChatFormatting.GOLD));

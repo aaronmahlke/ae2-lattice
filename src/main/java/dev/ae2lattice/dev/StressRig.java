@@ -93,6 +93,12 @@ public final class StressRig {
     /** Bench marker quantum=1: jobs run on an AdvancedAE Quantum Computer; 2: only the big one, the small one on AE2's CPU. */
     private static final int QUANTUM = DevMode.intParam("quantum", 0);
 
+    /** Bench marker missing=1 (needs an AE2 that can start such jobs): there are only two of one raw material. */
+    private static final boolean MISSING = DevMode.intParam("missing", 0) != 0;
+    @org.jetbrains.annotations.Nullable
+    private static AEKey shortKey;
+    private static long shortStock = 2;
+
     private static Rig rig;
 
     /** @param block the provider's block, null for a provider part on a cable */
@@ -485,15 +491,20 @@ public final class StressRig {
         }
         for (var g : appeng.hooks.ticking.TickHandler.instance().getGridList()) g.getPathingService().repath();
         var leaves = r.leaves;
+        if (MISSING) for (var k : leaves) shortKey = k;
         MEStorage source = new MEStorage() {
             @Override
             public long extract(AEKey what, long amount, Actionable mode, IActionSource src) {
+                if (what.equals(shortKey)) {
+                    amount = Math.min(amount, shortStock);
+                    if (mode == Actionable.MODULATE) shortStock -= amount;
+                }
                 return leaves.contains(what) ? amount : 0;
             }
 
             @Override
             public void getAvailableStacks(KeyCounter out) {
-                for (var k : leaves) out.add(k, 1L << 40);
+                for (var k : leaves) out.add(k, k.equals(shortKey) ? shortStock : 1L << 40);
             }
 
             @Override
@@ -530,7 +541,7 @@ public final class StressRig {
     private static void pollCalc(Rig r) throws Exception {
         if (!r.calc.isDone()) return;
         var plan = r.calc.get();
-        if (plan.simulation()) {
+        if (plan.simulation() && shortKey == null) {
             var missing = new StringBuilder();
             for (var e : plan.missingItems()) missing.append(' ').append(e.getKey()).append('x').append(e.getLongValue());
             status = "failed: plan is missing" + missing;
@@ -555,7 +566,8 @@ public final class StressRig {
             for (var cpu : cs.getCpus()) Lattice.LOG.info("Lattice stress rig: CPU {} storage {} busy {}", cpu.getClass().getSimpleName(), cpu.getAvailableStorage(), cpu.isBusy());
         }
         var src = IActionSource.ofPlayer(r.player, host);
-        var res = QUANTUM > 0 ? submitToQuantum(r, plan, src) : cs.submitJob(plan, null, null, false, src);
+        var res = QUANTUM > 0 ? submitToQuantum(r, plan, src)
+                : shortKey != null ? submitWithMissing(cs, plan, src) : cs.submitJob(plan, null, null, false, src);
         if (!res.successful()) {
             status = "failed: submit " + res.errorCode() + " (" + plan.bytes() + " bytes)";
             Lattice.LOG.error("Lattice stress rig: {}", status);
@@ -568,6 +580,19 @@ public final class StressRig {
         r.stage = 4;
         r.wait = 10;
         status = "job running";
+    }
+
+    private static appeng.api.networking.crafting.ICraftingSubmitResult submitWithMissing(Object service, ICraftingPlan plan, IActionSource src)
+            throws Exception {
+        for (var m : service.getClass().getMethods()) {
+            if (!m.getName().equals("submitJob") || m.getParameterCount() != 6) continue;
+            for (var mode : m.getParameterTypes()[5].getEnumConstants()) {
+                if (mode.toString().equals("ALLOW_MISSING")) {
+                    return (appeng.api.networking.crafting.ICraftingSubmitResult) m.invoke(service, plan, null, null, false, src, mode);
+                }
+            }
+        }
+        throw new NoSuchMethodException("this AE2 can't start jobs with items missing");
     }
 
     /** AE2 would pick any CPU that fits, so jobs go to the Quantum Computer directly, like AdvancedAE's own mixin does. */
@@ -654,7 +679,7 @@ public final class StressRig {
                     appeng.api.networking.security.IActionHost host = () -> node;
                     var src = IActionSource.ofPlayer(r.player, host);
                     for (var m : r.machines) for (var p : m.patterns) {
-                        if (!m.fake || !p.in().stream().allMatch(i -> r.leaves.contains(i.what()))) continue;
+                        if (!m.fake || !p.in().stream().allMatch(i -> r.leaves.contains(i.what()) && !i.what().equals(shortKey))) continue;
                         var calc = cs.beginCraftingCalculation(r.level, () -> src, p.out().get(0).what(), 40,
                                 CalculationStrategy.REPORT_MISSING_ITEMS);
                         chaosJob = () -> {
@@ -677,6 +702,7 @@ public final class StressRig {
                         if (i % 5 == 1) r.level.setBlock(r.machines.get(i).pos, Blocks.BLAST_FURNACE.defaultBlockState(), 3);
                     }
                 }
+                case "supply" -> shortStock = 1L << 40;
                 case "open" -> openMenu(r);
                 case "cancel" -> {
                     for (var cpu : List.copyOf(providerNode(r).getGrid().getCraftingService().getCpus())) if (cpu.isBusy()) cpu.cancelJob();

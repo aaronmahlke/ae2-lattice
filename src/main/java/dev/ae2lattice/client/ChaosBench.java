@@ -154,6 +154,18 @@ final class ChaosBench {
         idle(5);
         shot("hub");
 
+        if (dev.ae2lattice.dev.DevMode.intParam("missing", 0) != 0) {
+            expect("a missing item is shown", () -> TreeOverlay.benchMissing(1) && ClientState.MODEL.anyMissing());
+            idle(12);
+            shot("missing-close");
+            run("", 1, () -> TreeOverlay.benchMissing(0.27f));
+            idle(12);
+            shot("missing-far");
+            server("supply");
+            idle(60);
+            expect("nothing is missing once it's in storage", () -> !ClientState.MODEL.anyMissing());
+            check("supplying a missing item");
+        }
         server("names");
         idle(60);
         shot("cpu-names");

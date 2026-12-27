@@ -181,9 +181,9 @@ final class SnapshotBuilder {
         Perf.lap("items");
         for (int i = 0; i < pending.length; i++) {
             var k = jt.keys.get(i);
-            d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), pending[i]));
+            d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), pending[i], cpu.missing(k)));
         }
-        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), 0));
+        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), 0, cpu.missing(k)));
         Perf.lap("amounts");
         if (VERIFY) verifyPending(cpu, d);
 

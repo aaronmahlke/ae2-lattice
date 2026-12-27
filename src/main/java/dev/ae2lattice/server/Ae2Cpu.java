@@ -1,13 +1,19 @@
 package dev.ae2lattice.server;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.Map;
 import java.util.Set;
+
+import org.jetbrains.annotations.Nullable;
 
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.IGrid;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
+import appeng.crafting.execution.CraftingCpuLogic;
 import appeng.crafting.execution.ExecutingCraftingJob;
 import appeng.crafting.inv.ListCraftingInventory;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
@@ -18,6 +24,30 @@ import net.minecraft.world.level.Level;
 
 /** AE2's own crafting CPUs. */
 record Ae2Cpu(CraftingCPUCluster cpu) implements CpuView {
+    /** {@code long getPendingExternalInput(AEKey)}, only in AE2 forks that can start a job with items missing (uelm). */
+    @Nullable
+    private static final MethodHandle MISSING = findMissing();
+
+    @Nullable
+    private static MethodHandle findMissing() {
+        try {
+            return MethodHandles.publicLookup().findVirtual(CraftingCpuLogic.class, "getPendingExternalInput",
+                    MethodType.methodType(long.class, AEKey.class));
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public long missing(AEKey key) {
+        if (MISSING == null) return 0;
+        try {
+            return (long) MISSING.invokeExact(cpu.craftingLogic, key);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     @Override
     public Object computer() {
         return cpu;

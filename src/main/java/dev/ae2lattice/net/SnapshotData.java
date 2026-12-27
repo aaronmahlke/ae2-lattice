@@ -223,16 +223,22 @@ public final class SnapshotData {
         }
     }
 
-    public record KeyState(AEKey key, long stored, long active, long pending) {
+    /** @param missing what the job was started without and still waits for (only some AE2 forks can do that) */
+    public record KeyState(AEKey key, long stored, long active, long pending, long missing) {
+        public KeyState(AEKey key, long stored, long active, long pending) {
+            this(key, stored, active, pending, 0);
+        }
+
         void write(FriendlyByteBuf b) {
             AEKey.writeKey(b, key);
             b.writeVarLong(stored);
             b.writeVarLong(active);
             b.writeVarLong(pending);
+            b.writeVarLong(missing);
         }
 
         static KeyState read(FriendlyByteBuf b) {
-            return new KeyState(AEKey.readKey(b), b.readVarLong(), b.readVarLong(), b.readVarLong());
+            return new KeyState(AEKey.readKey(b), b.readVarLong(), b.readVarLong(), b.readVarLong(), b.readVarLong());
         }
     }
 

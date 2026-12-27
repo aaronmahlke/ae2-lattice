@@ -43,7 +43,6 @@ public final class TreeModel {
         @Nullable
         PatternState state;
         String name, line1, line2, chipName, chipStatus;
-        /** uncut */
         /** 0 = unknown */
         long totalRuns;
         long perRun = 1;
@@ -336,6 +335,7 @@ public final class TreeModel {
 
     public Status status(Node n) {
         var ks = keys.get(n.key);
+        if (ks != null && ks.missing() > 0) return Status.STALLED;
         if (n.isLeaf()) {
             if (n == root && last != null && last.remainingAmount > 0) return Status.SCHEDULED;
             if (ks != null && ks.active() > 0) return Status.CRAFTING;
@@ -405,6 +405,20 @@ public final class TreeModel {
         return s != null && (s.inMachines() > 0 || s.remainingRuns() > 0) && s.problem() != null;
     }
 
+    /** Was the job started without items it still waits for? */
+    public boolean anyMissing() {
+        if (missingVersion != version) {
+            missingVersion = version;
+            missing = false;
+            for (var ks : keys.values()) if (ks.missing() > 0) missing = true;
+        }
+        return missing;
+    }
+
+    private long missingVersion = -1;
+    private boolean missing;
+
+    /** Does a machine report a problem? */
     public boolean anyProblem() {
         if (problemVersion != version) {
             problemVersion = version;
