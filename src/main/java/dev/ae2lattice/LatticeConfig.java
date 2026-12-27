@@ -30,7 +30,7 @@ public final class LatticeConfig {
         THEME = c.comment("Colours of the tree view: LIGHT = like AE2's own screens, DARK = dark greys, easier on the eyes at night.",
                         "The sun/moon button at the top of the tree view switches this too.")
                 .defineEnum("theme", Theme.LIGHT);
-        ANIMATIONS = c.comment("Show items travelling between steps.")
+        ANIMATIONS = c.comment("Show items travelling between steps, and let cards change smoothly when zooming or when a step's status changes.")
                 .define("animations", true);
         CACHED_RENDERING = c.comment("Keep the tree's icons, lines and text on the graphics card instead of drawing them anew every frame.",
                         "Much faster for big jobs. Turn off if icons or text look wrong with another rendering mod.")

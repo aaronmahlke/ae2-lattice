@@ -36,10 +36,25 @@ public final class TreeModel {
 
         // what the card shows, filled in by TreeOverlay.view() once per server update
         long viewVersion = -1;
+        long statusVersion = -1, linesVersion = -1;
+        /** which kind of lines lead here, see GraphCache.lineGroup() */
+        int lines;
         Status status;
         @Nullable
         PatternState state;
         String name, line1, line2, chipName, chipStatus;
+        /** uncut */
+        String fullName;
+        /** 0 = unknown */
+        long totalRuns;
+        long perRun = 1;
+
+        // a change of status being faded in, see Cards
+        boolean fading;
+        int fadeFrom;
+        long fadeStart;
+        @Nullable
+        Cards.Chunk chunk;
         /** the item to draw; empty for fluids etc. */
         final net.minecraft.world.item.ItemStack icon;
         @Nullable
@@ -66,6 +81,8 @@ public final class TreeModel {
 
         // cached by TreeOverlay
         int[][] path;
+        /** where the line leaves / arrives, as a share of the card's height */
+        float outPort, inPort;
         String label;
         long labelNeed;
 
@@ -82,6 +99,8 @@ public final class TreeModel {
     @Nullable
     public SnapshotData last;
     public long lastUpdateMs;
+    /** When the steps were last (re)built. */
+    long structureMs;
     public boolean layoutChanged;
     /** Goes up with every change; views computed for an older version are stale. */
     long version;
@@ -119,7 +138,7 @@ public final class TreeModel {
     /** The theme changed: texts kept on cards and lines contain its formatting codes, so make them again. */
     void forgetTexts() {
         version++;
-        for (var n : nodes) n.name = null;
+        for (var n : nodes) n.name = n.fullName = null;
         for (var e : edges) e.label = null;
     }
 
@@ -145,6 +164,7 @@ public final class TreeModel {
             if (!d.moreStructure) patterns.clear();
             for (var p : d.structure) patterns.put(p.id(), p);
             rebuild();
+            structureMs = nowMs;
             layoutChanged = true;
         }
         dev.ae2lattice.net.SnapshotDelta.apply(d, states, keys);
@@ -166,6 +186,8 @@ public final class TreeModel {
             var po = p.primaryOutput();
             if (po == null) continue;
             var n = new Node(po.what(), p.id());
+            n.totalRuns = p.totalRuns();
+            n.perRun = Math.max(1, po.amount());
             nodes.add(n);
             byPattern.put(p.id(), n);
             producer.putIfAbsent(po.what(), n);
@@ -291,6 +313,27 @@ public final class TreeModel {
 
     // ---------------------------------------------------------------------------------------------
     // status helpers
+
+    /** {@link #status}, computed once per server update. */
+    Status statusNow(Node n) {
+        if (n.statusVersion != version) {
+            n.statusVersion = version;
+            n.status = status(n);
+        }
+        return n.status;
+    }
+
+    /**
+     * Runs of this step that are completely done: neither left to hand out nor out in a machine. -1 if we don't know how
+     * many there are in total. If several steps make the same item, AE2 doesn't say whose items are still out, so they
+     * count against each of them: never more than what is really finished.
+     */
+    long finishedRuns(Node n) {
+        var s = n.totalRuns <= 0 ? null : state(n);
+        if (s == null) return -1;
+        long out = s.inMachines() <= 0 ? 0 : (s.inMachines() - 1) / n.perRun + 1;
+        return Math.max(0, Math.min(n.totalRuns, n.totalRuns - s.remainingRuns() - out));
+    }
 
     public Status status(Node n) {
         var ks = keys.get(n.key);

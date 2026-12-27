@@ -68,15 +68,39 @@ final class Baked implements AutoCloseable {
     /** Draws at the current pose, moved by (dx, dy). Anything queued in {@code g} must have been flushed before. */
     void draw(GuiGraphics g, float dx, float dy) {
         if (parts.isEmpty()) return;
-        var matrix = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(g.pose().last().pose()).translate(dx, dy, 0);
+        draw(g, SHIFT.translation(dx, dy, 0), false);
+    }
+
+    private static final Matrix4f SHIFT = new Matrix4f(), MATRIX = new Matrix4f(); // render thread only
+
+    /**
+     * Draws with every vertex moved by {@code local} first. That's how cards change size without being built again: see
+     * {@link ZoomLevel}. The shader colour applies on top.
+     *
+     * @param fading also blend parts that are normally solid, so that the shader colour's alpha works for them
+     */
+    void draw(GuiGraphics g, Matrix4f local, boolean fading) {
+        if (parts.isEmpty()) return;
+        var matrix = MATRIX.set(RenderSystem.getModelViewMatrix()).mul(g.pose().last().pose()).mul(local);
         for (var p : parts) {
             p.type.setupRenderState();
+            if (fading) {
+                RenderSystem.enableBlend();
+                RenderSystem.defaultBlendFunc();
+            }
+            if (p.type == RenderType.gui()) RenderSystem.disableCull(); // a line's end can move past its start
             p.buffer.bind();
             p.buffer.drawWithShader(matrix, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
             p.type.clearRenderState();
         }
+        if (fading) RenderSystem.disableBlend();
+        RenderSystem.enableCull();
         VertexBuffer.unbind();
         RenderSystem.enableDepthTest(); // like GuiGraphics.flush()
+    }
+
+    boolean isEmpty() {
+        return parts.isEmpty();
     }
 
     @Override

@@ -26,9 +26,11 @@ public enum Theme {
 
     // graph
     public final int graph = pick(0xFFDCDCDC, 0xFF191A1D);
-    public final int dots = pick(0x18000000, 0x18FFFFFF);
+    public final int dots = pick(0x21000000, 0x21FFFFFF);
     public final int lineLive = pick(0xFF5A5A5A, 0xFF7C8087);
     public final int lineDone = pick(0x66808080, 0x66808489);
+    /** Zoomed out: lines into steps that aren't being worked on. */
+    public final int linePale = pick(0x29808080, 0x29808489);
     public final int lineLabel = pick(0xFF303030, 0xFFDDDFE2);
     public final int message = pick(0xFF555555, 0xFFB4B7BC);
     public final int messageError = pick(0xFF8B0000, 0xFFFF8A80);
@@ -48,6 +50,21 @@ public enum Theme {
     public final int cardName = pick(0xFF303030, 0xFFE6E7E9);
     public final int cardNameDone = pick(0xFF707070, 0xFFA0A3A9);
     public final int cardLine = pick(0xFF404040, 0xFFD0D2D5);
+
+    // cards, zoomed far out: stronger, so the status is readable without any text
+    public final int farCrafting = pick(0xFF60B04C, 0xFF2E9658);
+    /** Halfway between crafting and to do. */
+    public final int farQueued = pick(0xFF9FC171, 0xFF547545);
+    public final int farScheduled = pick(0xFFDED296, 0xFF7A5432);
+    public final int farAvailable = pick(0xFFD2D2D2, 0xFF464B54);
+    public final int farDone = pick(0xFFBEBEBE, 0xFF34373C);
+    public final int farStalled = pick(0xFFDE4234, 0xFFE03E3A);
+    /** Finished steps step back when zoomed out. */
+    public final float finishedOpacity = pick(0.55f, 0.6f);
+    // progress of a step (finished runs of all runs)
+    public final int barTrack = pick(0x2E000000, 0x24FFFFFF);
+    public final int bar = pick(0xFF3F9A2F, 0xFF4FD07A);
+    public final int barStalled = pick(0xFFB3261E, 0xFFFF6B60);
 
     // machine chips under the cards (always light text on dark)
     public final int chip = pick(0xFF3A3F45, 0xFF2C3036);
@@ -107,6 +124,10 @@ public enum Theme {
     }
 
     private int pick(int light, int dark) {
+        return ordinal() == 0 ? light : dark;
+    }
+
+    private float pick(float light, float dark) {
         return ordinal() == 0 ? light : dark;
     }
 

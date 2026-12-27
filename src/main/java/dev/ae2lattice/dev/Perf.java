@@ -76,11 +76,18 @@ public final class Perf {
     public static long bytesReceived;
     public static long applyNs;
     public static long overlayNs;
+    /** The longest single frame of the overlay. */
+    public static long overlayMaxNs;
+
+    public static void addOverlay(long ns) {
+        overlayNs += ns;
+        overlayMaxNs = Math.max(overlayMaxNs, ns);
+    }
 
     public static synchronized void reset() {
         serverMaxNs = 0;
         serverTickNs = buildNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
-        decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = 0;
+        decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = overlayMaxNs = 0;
         SECTION_NS.values().forEach(v -> v[0] = 0);
         FRAME_NS.values().forEach(v -> v[0] = 0);
     }
