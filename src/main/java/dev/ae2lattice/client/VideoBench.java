@@ -25,8 +25,15 @@ import net.minecraftforge.eventbus.api.EventPriority;
  * Frames are read from the game itself and piped to ffmpeg in real time, so stutter shows up as stutter.
  */
 final class VideoBench {
-    private static final int FPS = 30;
-    private static final double LENGTH = 24;
+    /** camera=levels: through all zoom levels and back, once in each theme, without numbers. */
+    private static final boolean LEVELS = DevMode.param("camera", "").equals("levels");
+    private static final int FPS = LEVELS ? 60 : 30;
+    /** Seconds and zoom (at GUI scale 2); in between it zooms evenly. */
+    private static final double[][] PATH = { { 0, 1 }, { 1.5, 1 }, { 2.7, 0.5 }, { 4.2, 0.5 }, { 5.2, 0.27 }, { 6.7, 0.27 },
+            { 7.9, 0.11 }, { 9.4, 0.11 }, { 12.4, 1 }, { 13.5, 1 } };
+    private static final double LOOP = PATH[PATH.length - 1][0], LENGTH = LEVELS ? 2 * LOOP : 24;
+    private static boolean switched;
+    private static long repeated;
 
     private record Frame(ByteBuffer pixels, int times) {}
 
@@ -74,7 +81,7 @@ final class VideoBench {
             else capture();
         });
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, (ScreenEvent.Render.Post e) -> {
-            if (!done) numbers(e.getGuiGraphics());
+            if (!done && !LEVELS) numbers(e.getGuiGraphics());
         });
         return false;
     }
@@ -91,6 +98,19 @@ final class VideoBench {
     /** zoomed out - zoom in - pan around - zoom out */
     private static void camera() {
         double t = seconds();
+        if (LEVELS) {
+            if (t >= LOOP && !switched) {
+                switched = true;
+                TreeOverlay.switchTheme();
+            }
+            t %= LOOP;
+            int i = 1;
+            while (i < PATH.length - 1 && t > PATH[i][0]) i++;
+            double[] a = PATH[i - 1], b = PATH[i];
+            float part = ease((t - a[0]) / (b[0] - a[0]));
+            TreeOverlay.benchZoom((float) (a[1] * Math.pow(b[1] / a[1], part)), 0.5f, 0.5f);
+            return;
+        }
         float near = ease((t - 5) / 3) - ease((t - 18) / 3);
         double pan = Math.max(0, Math.min(10, t - 8));
         TreeOverlay.benchCamera(0.3f + 0.7f * near, 0.38f + 0.14f * (float) Math.sin(pan * Math.PI / 5),
@@ -131,6 +151,7 @@ final class VideoBench {
     private static void capture() {
         if (seconds() > LENGTH) {
             done = true;
+            Lattice.LOG.info("Lattice video: {} frames, {} of them repeats", written, repeated);
             try {
                 full.put(new Frame(null, 0));
                 writer.join(60_000);
@@ -150,6 +171,7 @@ final class VideoBench {
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glReadPixels(0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
         full.add(new Frame(buf, (int) (due - written)));
+        repeated += due - written - 1;
         written = due;
     }
 

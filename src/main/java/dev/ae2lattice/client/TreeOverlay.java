@@ -165,7 +165,7 @@ public final class TreeOverlay {
         ClientState.MODEL.forgetTexts();
     }
 
-    private static void switchTheme() {
+    static void switchTheme() {
         var other = theme == Theme.DARK ? Theme.LIGHT : Theme.DARK;
         if (benchTheme != null) benchTheme = other;
         else LatticeConfig.setTheme(other, autoTheme());
@@ -466,7 +466,8 @@ public final class TreeOverlay {
             camY = (float) (m.minY + (m.maxY - m.minY - (gy1 - gy0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.43)));
         }
         long t0 = System.nanoTime();
-        draw(e.getScreen(), g, benchNow >= 0 ? -1 : e.getMouseX(), benchNow >= 0 ? -1 : e.getMouseY());
+        boolean noMouse = benchNow >= 0 || VideoBench.wanted();
+        draw(e.getScreen(), g, noMouse ? -1 : e.getMouseX(), noMouse ? -1 : e.getMouseY());
         dev.ae2lattice.dev.Perf.addOverlay(System.nanoTime() - t0);
     }
 
