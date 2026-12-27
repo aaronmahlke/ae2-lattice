@@ -117,7 +117,7 @@ final class SnapshotBuilder {
             // Ask each machine about itself. Nothing here is estimated.
             var machines = new ArrayList<MachineInfo>(pt.machines.size());
             for (var m : pt.machines.values()) {
-                var r = MachineProbe.probe(server, m.dim, m.pos);
+                var r = MachineReads.probe(server, m.dim, m.pos);
                 Perf.lap("probe");
                 var state = r.state();
                 var prov = m.provider.get();
@@ -137,7 +137,7 @@ final class SnapshotBuilder {
                 Perf.lap("target");
                 // Slot contents only for steps that still have work (keeps packets small on big jobs).
                 var inv = (inMachines > 0 || remainingRuns > 0)
-                        ? InventoryReader.read(server, m.dim, m.pos) : List.<SnapshotData.InvGroup>of();
+                        ? MachineReads.inventory(server, m.dim, m.pos) : List.<SnapshotData.InvGroup>of();
                 Perf.lap("inventory");
                 machines.add(new MachineInfo(m.pos, m.dim.location(), m.icon, m.name, state,
                         r.progress(), r.maxProgress(), r.reason(), target, busyWith, inv,

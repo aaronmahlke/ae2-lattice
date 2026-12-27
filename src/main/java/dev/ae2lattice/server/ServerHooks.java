@@ -116,6 +116,7 @@ public final class ServerHooks {
     public static void onServerStopped(ServerStoppedEvent e) {
         SUBS.clear();
         LatticeTracker.clear();
+        MachineReads.clear();
     }
 
     private ServerHooks() {}
