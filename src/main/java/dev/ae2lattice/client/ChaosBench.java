@@ -126,6 +126,14 @@ final class ChaosBench {
         idle(40);
     }
 
+    /** The CPU with the small job, or any other one that isn't working on the big job. */
+    private static int otherCpu() {
+        var cpus = menu() == null ? List.<CraftingStatusMenu.CraftingCpuListEntry>of() : menu().cpuList.cpus();
+        int big = busyCpu();
+        for (int i = 0; i < cpus.size(); i++) if (i != big && cpus.get(i).currentJob() != null) return i;
+        return big == 0 ? 1 : 0;
+    }
+
     private static void plan() {
         var mc = Minecraft.getInstance();
         if (dev.ae2lattice.dev.DevMode.intParam("control", 0) != 0) {
@@ -181,9 +189,10 @@ final class ChaosBench {
         idle(20);
         check("switching CPUs while zooming");
         run("switch CPU every 2 ticks", 80, () -> {
-            if (tick % 2 == 0) selectCpu(tick / 2 % 2);
+            int cpus = menu() == null ? 1 : Math.max(1, menu().cpuList.cpus().size());
+            if (tick % 2 == 0) selectCpu(tick / 2 % cpus);
         });
-        run("", 1, () -> selectCpu(1 - busyCpu()));
+        run("", 1, () -> selectCpu(otherCpu()));
         idle(20);
         check("switching CPUs 40x, small job");
         run("", 1, () -> selectCpu(busyCpu()));
@@ -192,7 +201,8 @@ final class ChaosBench {
         expect("the big job is shown", () -> ClientState.MODEL.patterns.size() > 100);
 
         server("job2");
-        run("", 1, () -> selectCpu(1 - busyCpu()));
+        waitFor("small job shows up", 200, () -> menu() != null && menu().cpuList.cpus().stream().filter(c -> c.currentJob() != null).count() > 1);
+        run("", 1, () -> selectCpu(otherCpu()));
         waitFor("small job finishes", 1200, () -> ClientState.lastFinished != null);
         expect("finished job shows its summary", () -> ClientState.lastFinished != null && !ClientState.MODEL.hasJob);
         idle(60);
