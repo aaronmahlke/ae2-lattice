@@ -30,6 +30,36 @@ public final class MachineResolver {
 
     public record Target(BlockPos pos, ResourceKey<Level> dim, ItemStack icon, Component name) {}
 
+    private record Resolved(List<Target> targets, long tick) {}
+
+    private static final Map<ICraftingProvider, Resolved> RESOLVED = new java.util.WeakHashMap<>();
+
+    /** For pushes, which happen many times per tick on big jobs: looks at the world again at most every 5 seconds. */
+    static List<Target> resolveCached(ICraftingProvider provider, long now) {
+        var r = RESOLVED.get(provider);
+        if (r == null || now - r.tick > 100) {
+            var targets = resolve(provider);
+            // same result as before: keep the same list, so steps know nothing changed
+            RESOLVED.put(provider, r = new Resolved(r != null && sameMachines(r.targets, targets) ? r.targets : targets, now));
+        }
+        return r.targets;
+    }
+
+    private static boolean sameMachines(List<Target> a, List<Target> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            var x = a.get(i);
+            var y = b.get(i);
+            if (!x.pos().equals(y.pos()) || x.dim() != y.dim() || !x.name().equals(y.name())
+                    || !ItemStack.matches(x.icon(), y.icon())) return false;
+        }
+        return true;
+    }
+
+    static void clearCache() {
+        RESOLVED.clear();
+    }
+
     public static List<Target> resolve(ICraftingProvider provider) {
         var out = new ArrayList<Target>(2);
         try {

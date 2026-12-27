@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.Nullable;
 
 import appeng.api.client.AEKeyRendering;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AmountFormat;
 import appeng.client.gui.me.crafting.CraftingCPUScreen;
@@ -47,6 +48,10 @@ public final class TreeOverlay {
     private static final int C_CRAFT = 0xFFA3C795, C_SCHED = 0xFFE8E4C5, C_AVAIL = 0xFFDCDCDC, C_DONE = 0xFFC9C9C9,
             C_STALL = 0xFFE9A49C, C_CRIT = 0xFF00B4D8, C_TEXT = 0xFF303030, C_QUEUED = 0xFFD5DDB8;
 
+    static final int C_LINE_LIVE = 0xFF5A5A5A, C_LINE_DONE = 0x66808080;
+    /** Which texts are big enough to read at the current zoom. */
+    static final int DETAIL_NAME = 1, DETAIL_LINES = 2, DETAIL_CHIP = 4, DETAIL_LABELS = 8;
+
     private static boolean treeMode;
     private static WeakReference<Screen> bound = new WeakReference<>(null);
 
@@ -73,6 +78,7 @@ public final class TreeOverlay {
 
     private static final class Flyer {
         final AEKey key;
+        final ItemStack icon; // empty for fluids etc.
         final Edge edge;
         final long start;
         final long dur;
@@ -81,6 +87,7 @@ public final class TreeOverlay {
 
         Flyer(AEKey key, @Nullable Edge edge, @Nullable Node node, long start, long dur, boolean pop) {
             this.key = key;
+            this.icon = key instanceof AEItemKey ik ? ik.toStack() : ItemStack.EMPTY;
             this.edge = edge;
             this.node = node;
             this.start = start;
@@ -122,11 +129,20 @@ public final class TreeOverlay {
     public static void onClosing(ScreenEvent.Closing e) {
         if (e.getScreen() instanceof CraftingCPUScreen<?> && e.getScreen() == bound.get()) {
             ClientState.setSubscribed(false);
+            clearCache();
         }
+    }
+
+    /** Frees everything cached on the graphics card (screen closed, resources reloaded). Render thread only. */
+    static void clearCache() {
+        cache.clear();
+        dots.close();
+        dotStep = 0;
     }
 
     private static void setTreeMode(boolean on) {
         treeMode = on;
+        if (!on) clearCache();
         LatticeConfig.rememberView(on);
         ClientState.setSubscribed(on);
         if (on) needFit = true;
@@ -134,7 +150,35 @@ public final class TreeOverlay {
     }
 
     // ---- developer benchmark (LatticeBench, only with -Dae2lattice.bench=true)
-    static boolean benchActive, benchLegacy;
+    static boolean benchActive, benchPan;
+    /** Freezes all animations so two pictures can be compared exactly. */
+    static long benchNow = -1;
+
+    /** Zoom, and position within the tree (0..1). */
+    static void benchCamera(float z, float fx, float fy) {
+        var m = ClientState.MODEL;
+        zoom = z;
+        camX = m.minX + (m.maxX - m.minX) * fx - (gx1 - gx0) / zoom / 2;
+        camY = m.minY + (m.maxY - m.minY) * fy - (gy1 - gy0) / zoom / 2;
+    }
+
+    /** Shows the step with the most inputs. */
+    static void benchHub() {
+        Node hub = null;
+        for (var n : ClientState.MODEL.nodes) if (hub == null || n.in.size() > hub.in.size()) hub = n;
+        if (hub == null) return;
+        zoom = 0.6f;
+        camX = hub.x - (gx1 - gx0) / zoom * 0.6f;
+        camY = hub.y - (gy1 - gy0) / zoom / 2;
+    }
+
+    static String benchVisible() {
+        return visible.size() + " cards";
+    }
+
+    static void benchTree(boolean on) {
+        if (treeMode != on) setTreeMode(on);
+    }
 
     static void benchView(boolean fitAll) {
         needFit = fitAll;
@@ -322,12 +366,18 @@ public final class TreeOverlay {
         return "✖ Last job cancelled: " + fmt(key, done) + " / " + fmt(key, f.output().amount()) + " " + name;
     }
 
+    /** The first packets of a job are still coming in. */
+    private static boolean opening;
+
     static void onSnapshot(SnapshotData d, boolean newJob) {
         if (!d.hasJob && d.finished != null && treeMode) maybeCelebrate(d.finished);
         if (newJob) {
             needFit = true;
             flyers.clear();
         }
+        if (newJob) opening = true;
+        else if (opening && d.moreStructure) needFit = true;
+        else opening = false;
         var model = ClientState.MODEL;
         if (model.layoutChanged && needFit) model.layoutChanged = false;
         if (!LatticeConfig.ANIMATIONS.get() || !treeMode) return;
@@ -362,25 +412,35 @@ public final class TreeOverlay {
         g.flush();
         // forget everything drawn so far depth-wise, so nothing underneath can poke through the tree view
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-        long t0 = System.nanoTime();
-        render(e.getScreen(), g, e.getMouseX(), e.getMouseY());
-        if (e.getScreen() instanceof LatticeBench.BenchScreen b) {
-            g.flush();
-            b.addOverlayTime(System.nanoTime() - t0);
+        if (!dev.ae2lattice.dev.Perf.ON) {
+            render(e.getScreen(), g, e.getMouseX(), e.getMouseY());
+            return;
         }
+        if (benchPan) {
+            // sweep back and forth across the whole tree (and up/down), like someone dragging around
+            var m = ClientState.MODEL;
+            double t = System.nanoTime() / 1e9;
+            camX = (float) (m.minX + (m.maxX - m.minX - (gx1 - gx0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.7)));
+            camY = (float) (m.minY + (m.maxY - m.minY - (gy1 - gy0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.43)));
+        }
+        long t0 = System.nanoTime();
+        render(e.getScreen(), g, benchNow >= 0 ? -1 : e.getMouseX(), benchNow >= 0 ? -1 : e.getMouseY());
+        g.flush();
+        dev.ae2lattice.dev.Perf.overlayNs += System.nanoTime() - t0;
     }
 
     private static void render(Screen screen, GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
         var font = mc.font;
         var model = ClientState.MODEL;
-        long now = Util.getMillis();
+        long now = benchNow >= 0 ? benchNow : Util.getMillis();
         hits.clear();
 
         var pose = g.pose();
         pose.pushPose();
         pose.translate(0, 0, 400);
 
+        dev.ae2lattice.dev.Perf.frameStart();
         int w = screen.width, h = screen.height;
         g.fill(0, 0, w, h, 0xC0101418);
         px0 = 6;
@@ -425,8 +485,9 @@ public final class TreeOverlay {
         gx1 = px1 - 6;
         gy1 = py1 - 18;
         bevel(g, gx0 - 1, gy0 - 1, gx1 + 1, gy1 + 1, C_INNER, C_DARK, C_LIGHT);
-        if (benchLegacy) drawDots(g); else g.drawManaged(() -> drawDots(g));
+        g.drawManaged(() -> drawDots(g));
 
+        dev.ae2lattice.dev.Perf.frameLap("window+dots");
         if (needFit && model.hasJob && !model.nodes.isEmpty()) fit(model);
 
         List<Component> tooltip = null;
@@ -453,12 +514,12 @@ public final class TreeOverlay {
             }
         } else {
             List<Component>[] out = new List[1];
-            if (benchLegacy) out[0] = drawGraph(g, font, model, mx, my, now);
-            else g.drawManaged(() -> out[0] = drawGraph(g, font, model, mx, my, now));
+            g.drawManaged(() -> out[0] = drawGraph(g, font, model, mx, my, now));
             tooltip = out[0];
         }
         g.disableScissor();
 
+        dev.ae2lattice.dev.Perf.frameLap("end graph");
         // ---- legend
         int lx = gx0;
         int ly = py1 - 13;
@@ -489,6 +550,7 @@ public final class TreeOverlay {
             for (var c : tooltip) lines.add(c.getVisualOrderText());
             g.renderTooltip(font, lines, mx, my);
         }
+        dev.ae2lattice.dev.Perf.frameLap("legend+tips");
         pose.popPose();
     }
 
@@ -506,7 +568,16 @@ public final class TreeOverlay {
         return t;
     }
 
+    private static final List<Node> visible = new ArrayList<>(); // reused between frames
+    private static final ItemBatch icons = new ItemBatch();
+    private static final GraphCache cache = new GraphCache();
+
+    /**
+     * Draws everything of one kind together (boxes, then icons, then text): switching between them for every card is
+     * what made big trees slow. Cards are one step closer than lines and line labels, so they still cover those.
+     */
     private static List<Component> drawGraph(GuiGraphics g, Font font, TreeModel model, int mx, int my, long now) {
+        var mc = Minecraft.getInstance();
         var pose = g.pose();
         double wmx = (mx - gx0) / zoom + camX;
         double wmy = (my - gy0) / zoom + camY;
@@ -514,40 +585,176 @@ public final class TreeOverlay {
         List<Component> tooltip = null;
 
         pose.pushPose();
-        pose.translate(gx0 - camX * zoom, gy0 - camY * zoom, 0);
+        // whole screen pixels, so nothing shimmers while dragging
+        double guiScale = mc.getWindow().getGuiScale();
+        pose.translate(Math.round((gx0 - camX * zoom) * guiScale) / guiScale, Math.round((gy0 - camY * zoom) * guiScale) / guiScale, 0);
         pose.scale(zoom, zoom, 1);
+        // Zoomed out, one unit is less than a screen pixel and thin things would randomly disappear.
+        float pixel = (float) (1 / (zoom * guiScale));
+        thin = Math.max(1, pixel * 1.01f);
+        float lineWidth = lineWidth(pixel);
 
         // visible world rect (+ margin); anything outside is skipped
         float vx0 = (float) camX - 8, vy0 = (float) camY - 8;
         float vx1 = (float) (camX + (gx1 - gx0) / zoom) + 8, vy1 = (float) (camY + (gy1 - gy0) / zoom) + 8;
 
-        // edges
-        for (var e : model.edges) {
-            float ex0 = Math.min(e.from.x, e.to.x), ex1 = Math.max(e.from.x, e.to.x) + TreeModel.NODE_W;
-            float ey0 = Math.min(e.from.y, e.to.y), ey1 = Math.max(e.from.y, e.to.y) + TreeModel.NODE_H;
-            if (!benchLegacy && (ex1 < vx0 || ex0 > vx1 || ey1 < vy0 || ey0 > vy1)) continue;
-            drawEdge(g, font, model, e, now);
+        int detail = (readable(1f) ? DETAIL_NAME : 0) | (readable(0.62f) ? DETAIL_LINES : 0)
+                | (readable(0.6f) ? DETAIL_CHIP : 0) | (readable(0.55f) ? DETAIL_LABELS : 0);
+        boolean cached = !GraphCache.broken && LatticeConfig.CACHED_RENDERING.get();
+        if (cached) {
+            try {
+                cache.prepare(model, font, detail, lineWidth, vx0, vy0, vx1, vy1);
+            } catch (Throwable t) {
+                cacheFailed(t);
+                cached = false;
+            }
         }
 
-        // nodes
+        // lines
+        if (cached) {
+            fromCache(() -> cache.drawLines(g));
+        } else {
+            var b = g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui());
+            for (var e : model.edges) {
+                if (hidden(e, vx0, vy0, vx1, vy1)) continue;
+                linePieces(b, pose.last().pose(), edgePath(e), lineWidth, model.edgeLive(e) ? C_LINE_LIVE : C_LINE_DONE);
+            }
+        }
+        dev.ae2lattice.dev.Perf.frameLap("lines");
+        // cards: boxes
+        visible.clear();
         for (var n : model.nodes) {
-            if (!benchLegacy) if (n.x + TreeModel.NODE_W < vx0 || n.x > vx1
+            if (n.x + TreeModel.NODE_W < vx0 || n.x > vx1
                     || n.y + TreeModel.NODE_H + TreeModel.CHIP_H < vy0 || n.y > vy1) continue;
-            var tt = drawNode(g, font, model, n, now, wmx, wmy, mouseInGraph);
+            view(model, font, n);
+            visible.add(n);
+        }
+        dev.ae2lattice.dev.Perf.frameLap("cull+view");
+        pose.pushPose();
+        pose.translate(0, 0, 1);
+        for (var n : visible) {
+            var tt = drawNodeBoxes(g, model, n, now, wmx, wmy, mouseInGraph);
             if (tt != null) tooltip = tt;
         }
+        dev.ae2lattice.dev.Perf.frameLap("boxes");
+        g.flush();
+        dev.ae2lattice.dev.Perf.frameLap("send boxes");
 
+        // icons (cards of steps with a problem shake, working machines hum)
+        float shake = Math.round(Math.sin(now / 35.0)), hum = (float) Math.sin(now / 70.0) * 0.5f;
+        for (var n : visible) {
+            int x = nodeX(n, now), y = Math.round(n.y);
+            if (!(n.key instanceof AEItemKey)) AEKeyRendering.drawInGui(mc, g, x + 4, y + 7, n.key);
+            else if (!cached) icons.add(n.icon, x + 4, y + 7, 0, 1);
+            if (n.chip != null && !cached) {
+                boolean humming = n.chipHere && n.chip.state() == MachineState.WORKING;
+                icons.add(n.chip.icon(), x + 7, y + TreeModel.NODE_H + 2 + (humming ? hum : 0), 0, 0.625f);
+            }
+        }
+        if (cached) {
+            cache.addLiveIcons(icons, shake, hum);
+            fromCache(() -> cache.drawIcons(g, shake, hum));
+        }
+        icons.draw(g);
+        dev.ae2lattice.dev.Perf.frameLap("icons");
+
+        // text
+        if (cached) {
+            fromCache(() -> cache.drawText(g, shake));
+        } else {
+            for (var n : visible) {
+                pose.pushPose();
+                pose.translate(nodeX(n, now) - Math.round(n.x), 0, 0);
+                nodeText(pose, g.bufferSource(), font, n, detail);
+                pose.popPose();
+            }
+        }
+        pose.popPose();
+        if (cached) {
+            fromCache(() -> cache.drawLabels(g));
+        } else if ((detail & DETAIL_LABELS) != 0) {
+            for (var e : model.edges) {
+                if (!hidden(e, vx0, vy0, vx1, vy1)) edgeLabelText(pose, g.bufferSource(), font, model, e);
+            }
+        }
+        g.flush();
+        dev.ae2lattice.dev.Perf.frameLap("text");
         // flyers
-        drawFlyers(g, now);
+        drawFlyers(g, now, vx0, vy0, vx1, vy1);
+        dev.ae2lattice.dev.Perf.frameLap("flyers");
         pose.popPose();
         return tooltip;
+    }
+
+    private static void cacheFailed(Throwable t) {
+        dev.ae2lattice.Lattice.LOG.warn("Lattice: can't cache the tree's graphics, drawing it the slower way", t);
+        GraphCache.broken = true;
+        cache.clear();
+    }
+
+    /** If this fails, that part is missing for one frame; from the next one on everything is drawn live. */
+    private static void fromCache(Runnable draw) {
+        if (GraphCache.broken) return;
+        try {
+            draw.run();
+        } catch (Throwable t) {
+            cacheFailed(t);
+            com.mojang.blaze3d.vertex.VertexBuffer.unbind();
+            com.mojang.blaze3d.platform.Lighting.setupFor3DItems();
+            RenderSystem.disableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.enableCull();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+        }
+    }
+
+    /** Width of a line that should look one pixel thin, in tree units (at least one screen pixel). */
+    private static float thin = 1;
+
+    /** Same for the connecting lines, in a few steps only: they're cached and rebuilt when it changes. */
+    private static float lineWidth(float pixel) {
+        if (pixel <= 1) return 1;
+        for (float w : LINE_WIDTHS) if (w >= pixel * 1.01f) return w;
+        return LINE_WIDTHS[LINE_WIDTHS.length - 1];
+    }
+
+    private static final float[] LINE_WIDTHS = { 1.25f, 1.5f, 1.75f, 2, 2.5f, 3, 3.5f, 4 };
+
+    /** Like GuiGraphics.fill, but not limited to whole units. */
+    static void rect(com.mojang.blaze3d.vertex.VertexConsumer b, org.joml.Matrix4f m, float x0, float y0, float x1, float y1, int color) {
+        b.vertex(m, x0, y0, 0).color(color).endVertex();
+        b.vertex(m, x0, y1, 0).color(color).endVertex();
+        b.vertex(m, x1, y1, 0).color(color).endVertex();
+        b.vertex(m, x1, y0, 0).color(color).endVertex();
+    }
+
+    /** The three pieces of a connecting line. */
+    static void linePieces(com.mojang.blaze3d.vertex.VertexConsumer b, org.joml.Matrix4f m, int[][] p, float width, int color) {
+        for (int i = 0; i < 3; i++) {
+            rect(b, m, Math.min(p[i][0], p[i + 1][0]), Math.min(p[i][1], p[i + 1][1]),
+                    Math.max(p[i][0], p[i + 1][0]) + width, Math.max(p[i][1], p[i + 1][1]) + width, color);
+        }
+    }
+
+    private static boolean hidden(Edge e, float vx0, float vy0, float vx1, float vy1) {
+        return Math.max(e.from.x, e.to.x) + TreeModel.NODE_W < vx0 || Math.min(e.from.x, e.to.x) > vx1
+                || Math.max(e.from.y, e.to.y) + TreeModel.NODE_H < vy0 || Math.min(e.from.y, e.to.y) > vy1;
     }
 
     /**
      * Elbow route from the source's right side to the target's left side. Every edge gets its own exit point on the
      * source and its own entry point on the target (spread over the box height), so no two lines share a segment.
+     * Only depends on the layout, and a new layout creates new edges, so it's computed once.
      */
-    private static int[][] edgePath(Edge e) {
+    static int[][] edgePath(Edge e) {
+        if (e.path == null) e.path = computeEdgePath(e);
+        return e.path;
+    }
+
+    private static final int MAX_LANES = 12; // 44 of the 65 pixels between two columns
+
+    private static int[][] computeEdgePath(Edge e) {
         int H = TreeModel.NODE_H;
         // ports ordered by where the other card sits (top card -> top port), so neighbouring lines never cross
         int outIdx = 0, inIdx = 0;
@@ -560,72 +767,64 @@ public final class TreeOverlay {
         // (outermost source gets the lane closest to the card) -> lines into one card never cross
         float ty = e.to.y + H / 2f, sy = e.from.y + H / 2f;
         boolean above = sy < ty;
-        int lane = 0;
+        int lane = 0, others = 0;
         for (var o : e.to.in) {
             if (o == e) continue;
             float oy = o.from.y + H / 2f;
             if ((oy < ty) != above) continue;
+            others++;
             if (above ? oy < sy : oy > sy) lane++;
         }
+        // 4 pixels apart; with lots of inputs, neighbouring lines share a lane so they all fit between the columns
+        if (others >= MAX_LANES) lane = lane * (MAX_LANES - 1) / others;
         int xm = x2 - 8 - lane * 4;
         return new int[][] { { x1, y1 }, { xm, y1 }, { xm, y2 }, { x2, y2 } };
     }
 
-    private static void drawEdge(GuiGraphics g, Font font, TreeModel model, Edge e, long now) {
-        var p = edgePath(e);
+    /** The amount written on a line, or null if the step it leads to doesn't need any more. */
+    @Nullable
+    static String edgeLabel(Font font, TreeModel model, Edge e) {
         long need = model.remainingNeed(e);
-        int col = model.edgeLive(e) ? 0xFF5A5A5A : 0x66808080;
-        for (int i = 0; i < 3; i++) line(g, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], col);
-        if (need > 0 && readable(0.55f)) {
-            // label sits on this edge's own first segment, right after the source - never shared with another edge
-            String s = e.key.formatAmount(need, AmountFormat.SLOT) + " needed";
-            float scale = 0.55f;
+        if (need <= 0) return null;
+        if (e.label == null || e.labelNeed != need) {
+            var p = edgePath(e);
+            String amount = e.key.formatAmount(need, AmountFormat.SLOT);
+            String s = amount + " needed";
             float room = p[1][0] - p[0][0] - 6;
-            if (font.width(s) * scale > room) s = e.key.formatAmount(need, AmountFormat.SLOT) + "×";
-            var pose = g.pose();
-            pose.pushPose();
-            pose.translate(p[0][0] + 3, p[0][1] - 6, 0);
-            pose.scale(scale, scale, 1);
-            g.drawString(font, s, 0, 0, 0xFF303030, false);
-            pose.popPose();
+            e.label = font.width(s) * 0.55f > room ? amount + "×" : s;
+            e.labelNeed = need;
         }
+        return e.label;
     }
 
-    @Nullable
-    private static List<Component> drawNode(GuiGraphics g, Font font, TreeModel model, Node n, long now,
-            double wmx, double wmy, boolean mouseInGraph) {
-        var mc = Minecraft.getInstance();
-        var pose = g.pose();
-        Status st = model.status(n);
-        var s = model.state(n);
+    static void edgeLabelText(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
+            Font font, TreeModel model, Edge e) {
+        String label = edgeLabel(font, model, e);
+        if (label == null) return;
+        // label sits on this edge's own first segment, right after the source - never shared with another edge
+        var p = edgePath(e);
+        text(pose, buffers, font, label, p[0][0] + 3, p[0][1] - 6, 0.55f, 0xFF303030);
+    }
+
+    /** Like GuiGraphics.drawString, but into any buffer. */
+    private static void text(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
+            Font font, String s, float x, float y, float scale, int color) {
+        pose.pushPose();
+        pose.translate(x, y, 0);
+        pose.scale(scale, scale, 1);
+        font.drawInBatch(s, 0, 0, color, false, pose.last().pose(), buffers, Font.DisplayMode.NORMAL, 0, 15728880,
+                font.isBidirectional());
+        pose.popPose();
+    }
+    /** Everything about a card that only changes when the server sends an update; computed when first drawn after it. */
+    static void view(TreeModel model, Font font, Node n) {
+        if (n.viewVersion == model.version) return;
+        n.viewVersion = model.version;
+        Status st = n.status = model.status(n);
+        var s = n.state = model.state(n);
         var ks = model.keys.get(n.key);
-        int x = Math.round(n.x), y = Math.round(n.y);
-        if (st == Status.STALLED) x += (int) Math.round(Math.sin(now / 35.0));
-        int W = TreeModel.NODE_W, H = TreeModel.NODE_H;
-
-        int bg = switch (st) {
-            case CRAFTING -> C_CRAFT;
-            case QUEUED -> C_QUEUED;
-            case SCHEDULED -> C_SCHED;
-            case STALLED -> C_STALL;
-            case AVAILABLE -> C_AVAIL;
-            case DONE -> C_DONE;
-        };
-        int border = st == Status.STALLED ? 0xFF990000 : n == model.root ? 0xFF1E1E1E : 0xFF555555;
-        g.fill(x - 1, y - 1, x + W + 1, y + H + 1, border);
-        if (n == model.root) g.fill(x - 2, y - 2, x + W + 2, y + H + 2, border);
-        g.fill(x, y, x + W, y + H, bg);
-        if (now < n.pulseUntil) {
-            int a = (int) (0x90 * (n.pulseUntil - now) / 300.0);
-            g.fill(x, y, x + W, y + H, (a << 24) | 0xFFFFFF);
-        }
-
-        AEKeyRendering.drawInGui(mc, g, x + 4, y + 7, n.key);
-
-        if (readable(1f)) {
-            String name = font.plainSubstrByWidth(n.key.getDisplayName().getString(), W - 26);
-            g.drawString(font, name, x + 23, y + 4, st == Status.DONE ? 0xFF707070 : C_TEXT, false);
-        }
+        int W = TreeModel.NODE_W;
+        if (n.name == null) n.name = font.plainSubstrByWidth(n.key.getDisplayName().getString(), W - 26);
 
         List<String> lines = new ArrayList<>(3);
         if (n == model.root && model.last != null && model.last.finalOutput != null) {
@@ -652,72 +851,104 @@ public final class TreeOverlay {
             else if (model.consumersStillWorking(n)) lines.add("§8✔ All handed to next step");
             else lines.add("§8✔ All used");
         }
-        pose.pushPose();
-        pose.translate(x + 23, y + 14, 0);
-        pose.scale(0.62f, 0.62f, 1);
-        if (readable(0.62f)) {
-            for (int i = 0; i < Math.min(2, lines.size()); i++) {
-                g.drawString(font, lines.get(i), 0, i * 10, 0xFF404040, false);
-            }
+        n.line1 = lines.get(0);
+        n.line2 = lines.size() > 1 ? lines.get(1) : null;
+
+        // machine chip: show the machine with a problem first, otherwise the first one
+        n.chipJam = problem != null;
+        var m = n.chip = s == null || s.machines().isEmpty() ? null : problem != null ? problem : s.machines().get(0);
+        if (m == null) return;
+        // A machine runs one recipe at a time. Only show its progress on the step it's actually working on
+        // (decided by the machine's own current recipe / input; falls back to AE2's count if it can't tell).
+        n.chipHere = m.workingOnThisStep(s.inMachines());
+        String status = chipStatus(m);
+        if (!n.chipHere && m.state() == MachineState.WORKING) {
+            // our items may be sitting in it, but it's processing something else right now
+            status = s.inMachines() > 0 ? "§equeued" : "§7busy";
         }
-        pose.popPose();
-
-
-        List<Component> tooltip = null;
-        boolean hoverNode = mouseInGraph && wmx >= x && wmx < x + W && wmy >= y && wmy < y + H;
-        if (hoverNode) tooltip = nodeTooltip(model, n, st);
-
-        // machine chip
-        if (s != null && !s.machines().isEmpty()) {
-            // show the machine with a problem first, otherwise the first one
-            var m = problem != null ? problem : s.machines().get(0);
-            int cx0 = x + 6, cy0 = y + H + 1, cx1 = x + W - 6, cy1 = cy0 + TreeModel.CHIP_H;
-            boolean jam = problem != null;
-            boolean hoverChip = mouseInGraph && wmx >= cx0 && wmx < cx1 && wmy >= cy0 && wmy < cy1;
-            g.fill(cx0, cy0, cx1, cy1, hoverChip ? 0xFF4F5AA0 : jam ? 0xFF7A2020 : 0xFF3A3F45);
-            // A machine runs one recipe at a time. Only show its progress on the step it's actually working on
-            // (decided by the machine's own current recipe / input; falls back to AE2's count if it can't tell).
-            boolean forThisStep = m.workingOnThisStep(s.inMachines());
-            if (forThisStep && m.state() == MachineState.WORKING && m.hasProgress()) {
-                float frac = m.fraction();
-                g.fill(cx0, cy1 - 1, cx0 + (int) ((cx1 - cx0) * frac), cy1, 0xFF66BB6A);
-            }
-            pose.pushPose();
-            float hum = forThisStep && m.state() == MachineState.WORKING ? (float) Math.sin(now / 70.0) * 0.5f : 0;
-            pose.translate(cx0 + 1, cy0 + 1 + hum, 0);
-            pose.scale(0.625f, 0.625f, 1);
-            g.renderItem(m.icon(), 0, 0);
-            pose.popPose();
-
-            String status = chipStatus(m);
-            if (!forThisStep && m.state() == MachineState.WORKING) {
-                // our items may be sitting in it, but it's processing something else right now
-                status = s.inMachines() > 0 ? "§equeued" : "§7busy";
-            }
-            String more = s.machines().size() > 1 ? " §e+" + (s.machines().size() - 1) : "";
-            pose.pushPose();
-            pose.translate(cx0 + 13, cy0 + 3, 0);
-            pose.scale(0.6f, 0.6f, 1);
-            // use all the space up to the status text; cut with "…" only if it really doesn't fit
-            int total = (int) ((cx1 - cx0 - 14) / 0.6f);
-            int maxNameW = total - font.width(status) - font.width(more) - 6;
-            String mname = m.name().getString();
-            if (font.width(mname) > maxNameW) {
-                mname = font.plainSubstrByWidth(mname, Math.max(10, maxNameW - font.width("…"))).stripTrailing() + "…";
-            }
-            if (readable(0.6f)) g.drawString(font, mname + more, 0, 0, 0xFFE8E8E8, false);
-            if (readable(0.6f)) g.drawString(font, status, (int) ((cx1 - cx0 - 14) / 0.6f) - font.width(status) - 2, 0, 0xFFAAAAAA, false);
-            pose.popPose();
-
-            if (hoverChip) {
-                tooltip = null;
-                hoverPanel = new PanelRequest(m, s, forThisStep);
-                registerChipClick(m);
-            }
+        String more = s.machines().size() > 1 ? " §e+" + (s.machines().size() - 1) : "";
+        // use all the space up to the status text; cut with "…" only if it really doesn't fit
+        int total = (int) ((W - 12 - 14) / 0.6f);
+        int statusW = font.width(status);
+        int maxNameW = total - statusW - font.width(more) - 6;
+        String mname = m.name().getString();
+        if (font.width(mname) > maxNameW) {
+            mname = font.plainSubstrByWidth(mname, Math.max(10, maxNameW - font.width("…"))).stripTrailing() + "…";
         }
-        return tooltip;
+        n.chipName = mname + more;
+        n.chipStatus = status;
+        n.chipStatusX = total - statusW - 2;
     }
 
+    private static int nodeX(Node n, long now) {
+        int x = Math.round(n.x);
+        return n.status == Status.STALLED ? x + (int) Math.round(Math.sin(now / 35.0)) : x;
+    }
+
+    /** Backgrounds, progress bar and hover handling. @return the card's tooltip if the mouse is over it */
+    @Nullable
+    private static List<Component> drawNodeBoxes(GuiGraphics g, TreeModel model, Node n, long now,
+            double wmx, double wmy, boolean mouseInGraph) {
+        Status st = n.status;
+        int x = nodeX(n, now), y = Math.round(n.y);
+        int W = TreeModel.NODE_W, H = TreeModel.NODE_H;
+
+        int bg = switch (st) {
+            case CRAFTING -> C_CRAFT;
+            case QUEUED -> C_QUEUED;
+            case SCHEDULED -> C_SCHED;
+            case STALLED -> C_STALL;
+            case AVAILABLE -> C_AVAIL;
+            case DONE -> C_DONE;
+        };
+        int border = st == Status.STALLED ? 0xFF990000 : n == model.root ? 0xFF1E1E1E : 0xFF555555;
+        float bw = n == model.root ? 2 * thin : thin;
+        rect(g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui()), g.pose().last().pose(),
+                x - bw, y - bw, x + W + bw, y + H + bw, border);
+        g.fill(x, y, x + W, y + H, bg);
+        if (now < n.pulseUntil) {
+            int a = (int) (0x90 * (n.pulseUntil - now) / 300.0);
+            g.fill(x, y, x + W, y + H, (a << 24) | 0xFFFFFF);
+        }
+
+        var m = n.chip;
+        if (m != null) {
+            int cx0 = x + 6, cy0 = y + H + 1, cx1 = x + W - 6, cy1 = cy0 + TreeModel.CHIP_H;
+            boolean hoverChip = mouseInGraph && wmx >= cx0 && wmx < cx1 && wmy >= cy0 && wmy < cy1;
+            var b = g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui());
+            var pm = g.pose().last().pose();
+            // starts below the card's border, however thick that is
+            rect(b, pm, cx0, y + H + thin, cx1, cy1, hoverChip ? 0xFF4F5AA0 : n.chipJam ? 0xFF7A2020 : 0xFF3A3F45);
+            if (n.chipHere && m.state() == MachineState.WORKING && m.hasProgress()) {
+                rect(b, pm, cx0, cy1 - thin, cx0 + (int) ((cx1 - cx0) * m.fraction()), cy1, 0xFF66BB6A);
+            }
+            if (hoverChip) {
+                hoverPanel = new PanelRequest(m, n.state, n.chipHere);
+                registerChipClick(m);
+                return null;
+            }
+        }
+        boolean hoverNode = mouseInGraph && wmx >= x && wmx < x + W && wmy >= y && wmy < y + H;
+        return hoverNode ? nodeTooltip(model, n, st) : null;
+    }
+
+    /** All texts of a card, without the shaking. */
+    static void nodeText(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
+            Font font, Node n, int detail) {
+        int x = Math.round(n.x), y = Math.round(n.y);
+        if ((detail & DETAIL_NAME) != 0) {
+            text(pose, buffers, font, n.name, x + 23, y + 4, 1, n.status == Status.DONE ? 0xFF707070 : C_TEXT);
+        }
+        if ((detail & DETAIL_LINES) != 0) {
+            text(pose, buffers, font, n.line1, x + 23, y + 14, 0.62f, 0xFF404040);
+            if (n.line2 != null) text(pose, buffers, font, n.line2, x + 23, y + 14 + 6.2f, 0.62f, 0xFF404040);
+        }
+        if (n.chip != null && (detail & DETAIL_CHIP) != 0) {
+            float cx = x + 6 + 13, cy = y + TreeModel.NODE_H + 1 + 3;
+            text(pose, buffers, font, n.chipName, cx, cy, 0.6f, 0xFFE8E8E8);
+            text(pose, buffers, font, n.chipStatus, cx + n.chipStatusX * 0.6f, cy, 0.6f, 0xFFAAAAAA);
+        }
+    }
     private static MachineInfo pendingChip;
 
     private record PanelRequest(MachineInfo machine, SnapshotData.PatternState step, boolean forThisStep) {}
@@ -963,7 +1194,7 @@ public final class TreeOverlay {
         return String.format("%.1f", ticks / 20.0);
     }
 
-    private static void drawFlyers(GuiGraphics g, long now) {
+    private static void drawFlyers(GuiGraphics g, long now, float vx0, float vy0, float vx1, float vy1) {
         var mc = Minecraft.getInstance();
         var pose = g.pose();
         var it = flyers.iterator();
@@ -988,12 +1219,18 @@ public final class TreeOverlay {
                 py = pt[1];
                 scale = 0.7f;
             }
+            if (px < vx0 - 8 || px > vx1 + 8 || py < vy0 - 8 || py > vy1 + 8) continue;
+            if (f.key instanceof AEItemKey) {
+                icons.add(f.icon, px - 8 * scale, py - 8 * scale, 60, scale);
+                continue;
+            }
             pose.pushPose();
             pose.translate(px, py, 60);
             pose.scale(scale, scale, 1);
             AEKeyRendering.drawInGui(mc, g, -8, -8, f.key);
             pose.popPose();
         }
+        icons.draw(g);
     }
 
     private static float[] along(int[][] p, float t) {
@@ -1115,7 +1352,7 @@ public final class TreeOverlay {
             pose.pushPose();
             pose.translate(x + 3, y + 3, 0);
             pose.scale(0.8f, 0.8f, 1);
-            g.drawString(font, name, 0, 0, AE_TEXT, false);
+            g.drawString(font, fitted(font, name, (int) ((67 - 6) / 0.8f)), 0, 0, AE_TEXT, false);
             pose.popPose();
 
             // info bar at 60% scale, like AE2
@@ -1140,7 +1377,7 @@ public final class TreeOverlay {
                 if (cpu.coProcessors() > 0) {
                     g.blit(AE_STATES, ix, 0, 64, 16, 16, 16, 256, 256);       // co-processor icon
                     ix += 16;
-                    g.drawString(font, String.valueOf(cpu.coProcessors()), ix, 4, AE_TEXT, false);
+                    g.drawString(font, compact(cpu.coProcessors()), ix, 4, AE_TEXT, false);
                 }
             }
             pose.popPose();
@@ -1150,22 +1387,43 @@ public final class TreeOverlay {
             }
 
             int serial = cpu.serial();
-            hits.add(new Hit(x, y, x + 67, y + 22, () -> {
-                if (serial == sm.getSelectedCpuSerial()) return; // already showing this CPU
-                sm.selectCpu(serial);
-                ClientState.MODEL.clear();
-                ClientState.resubscribe();
-                needFit = true;
-                flyers.clear();
-            }, null, cpuTooltipRich(cpu, name)));
+            hits.add(new Hit(x, y, x + 67, y + 22, () -> switchCpu(sm, serial), null, mx >= x && mx < x + 67 && my >= y && my < y + 22 ? cpuTooltipRich(cpu, name) : null));
             y += 22 + 1;
         }
     }
 
+    static void switchCpu(CraftingStatusMenu sm, int serial) {
+        if (serial == sm.getSelectedCpuSerial()) return; // already showing this CPU
+        sm.selectCpu(serial);
+        ClientState.MODEL.clear();
+        ClientState.resubscribe(); // ask the server for the full tree of the new CPU
+        needFit = true;
+        flyers.clear();
+    }
+
     private static String formatStorage(long bytes) {
+        if (bytes >= 1_000_000_000) return compact(bytes); // some mods' CPUs report absurdly large numbers
         if (bytes >= 1_000_000) return String.format("%.2fM", bytes / 1_000_000.0);
         if (bytes >= 1_000) return String.format("%.2fK", bytes / 1_000.0);
         return String.valueOf(bytes);
+    }
+
+    /** Small numbers as they are, big ones shortened: 64, 9999, 12.5K, 2.15G, 9.22E */
+    private static String compact(long n) {
+        if (n < 10_000) return String.valueOf(n);
+        double v = n;
+        int unit = -1;
+        while (v >= 1000 && unit < 5) {
+            v /= 1000;
+            unit++;
+        }
+        return String.format(v < 10 ? "%.2f" : v < 100 ? "%.1f" : "%.0f", v) + "KMGTPE".charAt(unit);
+    }
+
+    /** Cuts text that is wider than {@code width} and marks the cut with "…". */
+    private static String fitted(Font font, String s, int width) {
+        if (font.width(s) <= width) return s;
+        return font.plainSubstrByWidth(s, Math.max(0, width - font.width("…"))).stripTrailing() + "…";
     }
 
     private static boolean overCpuList(double mx, double my) {
@@ -1301,9 +1559,10 @@ public final class TreeOverlay {
         for (var n : ClientState.MODEL.nodes) {
             var s = ClientState.MODEL.state(n);
             if (s == null || s.machines().isEmpty()) continue;
+            view(ClientState.MODEL, Minecraft.getInstance().font, n);
             int cx0 = Math.round(n.x) + 6, cy0 = Math.round(n.y) + TreeModel.NODE_H + 1;
             if (wx >= cx0 && wx < cx0 + TreeModel.NODE_W - 12 && wy >= cy0 && wy < cy0 + TreeModel.CHIP_H) {
-                pendingChip = s.machines().get(0);
+                pendingChip = n.chip;
                 return true;
             }
         }
@@ -1392,17 +1651,42 @@ public final class TreeOverlay {
 
     /** Text this small on screen (in px tall) is unreadable - skip it when zoomed out. */
     private static boolean readable(float scale) {
-        return benchLegacy || zoom * scale * 8 >= 3f;
+        return zoom * scale * 8 >= 3f;
     }
 
     private static void drawDots(GuiGraphics g) {
         int step = Math.round(20 * zoom);
-        if (benchLegacy) step = Math.max(6, step);
-        else if (step < 9) return;   // zoomed far out: dots would be invisible noise and thousands of quads
+        if (step < 9) return;   // zoomed far out: dots would be invisible noise and thousands of quads
         int ox = Math.floorMod(Math.round(-camX * zoom), step), oy = Math.floorMod(Math.round(-camY * zoom), step);
-        for (int x = gx0 + ox; x < gx1; x += step)
-            for (int y = gy0 + oy; y < gy1; y += step) g.fill(x, y, x + 1, y + 1, 0x18000000);
+        if (GraphCache.broken || !LatticeConfig.CACHED_RENDERING.get()) {
+            for (int x = gx0 + ox; x < gx1; x += step)
+                for (int y = gy0 + oy; y < gy1; y += step) g.fill(x, y, x + 1, y + 1, 0x18000000);
+            return;
+        }
+        // The pattern repeats, so one sheet a bit bigger than the view is enough; it only shifts while dragging.
+        // On big screens this is tens of thousands of dots.
+        g.enableScissor(gx0, gy0, gx1, gy1);
+        fromCache(() -> {
+            int cols = (gx1 - gx0) / step + 1, rows = (gy1 - gy0) / step + 1;
+            if (step != dotStep || cols != dotCols || rows != dotRows) {
+                dots.rebuild(false, buffers -> {
+                    var b = buffers.getBuffer(net.minecraft.client.renderer.RenderType.gui());
+                    var identity = new org.joml.Matrix4f();
+                    for (int i = 0; i < cols; i++) for (int j = 0; j < rows; j++) {
+                        rect(b, identity, i * step, j * step, i * step + 1, j * step + 1, 0x18000000);
+                    }
+                });
+                dotStep = step;
+                dotCols = cols;
+                dotRows = rows;
+            }
+            dots.draw(g, gx0 + ox, gy0 + oy);
+        });
+        g.disableScissor();
     }
+
+    private static final Baked dots = new Baked();
+    private static int dotStep, dotCols, dotRows;
 
     private static void centered(GuiGraphics g, Font font, String s, int color) {
         g.drawString(font, s, (gx0 + gx1 - font.width(s)) / 2, (gy0 + gy1) / 2 - 8, color, false);

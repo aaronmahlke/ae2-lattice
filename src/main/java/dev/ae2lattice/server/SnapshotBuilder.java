@@ -15,6 +15,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
+import dev.ae2lattice.dev.Perf;
 import dev.ae2lattice.mixin.CraftingCpuLogicAccessor;
 import dev.ae2lattice.mixin.ExecutingCraftingJobAccessor;
 import dev.ae2lattice.mixin.TaskProgressAccessor;
@@ -56,9 +57,12 @@ final class SnapshotBuilder {
         var jt = LatticeTracker.get(cpu);
         if (jt == null) return null;
 
+        Perf.lapStart();
         var tasks = ja.ae2lattice$getTasks();
         for (var d : tasks.keySet()) jt.track(d);
+        Perf.lap("track");
         recoverUnseenSteps(cpu, jt);
+        Perf.lap("recover");
 
         var d = new SnapshotData();
         d.hasJob = true;
@@ -78,6 +82,7 @@ final class SnapshotBuilder {
             d.structure = structure;
             sub.structureVersion = jt.structureVersion;
         }
+        d.newView = newView;
         if (newView) {
             sub.cpu = new WeakReference<>(cpu);
             sub.jobUid = jt.uid;
@@ -85,16 +90,23 @@ final class SnapshotBuilder {
         }
 
         var server = cpu.getLevel() != null ? cpu.getLevel().getServer() : null;
-        Set<AEKey> keys = new LinkedHashSet<>();
+        // Same numbers as logic.getPendingOutputs(k), but that walks every task for every key (steps x keys).
+        // Adding them up while going through the steps keeps huge jobs cheap (every task is a tracked step, see above).
+        long[] pending = new long[jt.keys.size()];
+        Perf.lap("structure");
         for (var pt : jt.patterns.values()) {
             var tp = tasks.get(pt.details);
             long remainingRuns = tp == null ? 0 : ((TaskProgressAccessor) tp).ae2lattice$getValue();
+
+            if (remainingRuns != 0) {
+                for (int i = 0; i < pt.outputKeys.length; i++) pending[pt.outputKeys[i]] += pt.outputAmounts[i] * remainingRuns;
+            }
 
             // AE2's own bookkeeping: how much of this step's output is currently out in machines.
             var primary = pt.details.getPrimaryOutput();
             long inMachines = primary == null ? 0 : logic.getWaitingFor(primary.what());
             if (inMachines <= 0) {
-                pt.inflight.clear(); // nothing can be in flight; drop stale attribution data
+                pt.dropInflight(); // nothing can be in flight; drop stale attribution data
                 pt.lastOutputTick = now; // the "no output since" clock only runs while something is out
             }
 
@@ -103,14 +115,17 @@ final class SnapshotBuilder {
                 scanProviders(cpu, pt);
             }
 
+            Perf.lap("scan");
             // Which CPU does AE2 hand this item's outputs to next? (its own order: first CPU still waiting for it)
             var servedBy = primary == null || inMachines <= 0 ? null : firstWaitingCpu(cpu, primary.what());
             boolean otherCpuFirst = servedBy != null && servedBy != cpu;
 
+            Perf.lap("firstCpu");
             // Ask each machine about itself. Nothing here is estimated.
             var machines = new ArrayList<MachineInfo>(pt.machines.size());
             for (var m : pt.machines.values()) {
-                var r = MachineProbe.probe(server, m.dim, m.pos);
+                var r = MachineReads.probe(server, m.dim, m.pos);
+                Perf.lap("probe");
                 var state = r.state();
                 var prov = m.provider.get();
                 // The pattern provider holding items it couldn't insert is a fact about the provider, not a guess.
@@ -126,9 +141,11 @@ final class SnapshotBuilder {
                     if (!r.making().isEmpty()) busyWith = new ItemStack(r.making().iterator().next());
                     else if (r.consuming() != null) busyWith = new ItemStack(r.consuming());
                 }
+                Perf.lap("target");
                 // Slot contents only for steps that still have work (keeps packets small on big jobs).
                 var inv = (inMachines > 0 || remainingRuns > 0)
-                        ? InventoryReader.read(server, m.dim, m.pos) : List.<SnapshotData.InvGroup>of();
+                        ? MachineReads.inventory(server, m.dim, m.pos) : List.<SnapshotData.InvGroup>of();
+                Perf.lap("inventory");
                 machines.add(new MachineInfo(m.pos, m.dim.location(), m.icon, m.name, state,
                         r.progress(), r.maxProgress(), r.reason(), target, busyWith, inv,
                         (inMachines > 0 || remainingRuns > 0) ? r.recipe() : List.<SnapshotData.InvGroup>of(),
@@ -139,28 +156,50 @@ final class SnapshotBuilder {
             d.states.add(new PatternState(pt.id, remainingRuns, inMachines,
                     (int) Math.min(Integer.MAX_VALUE, since), machines,
                     otherCpuFirst ? cpuName(servedBy) : null));
-
-            for (var o : pt.details.getOutputs()) if (o != null) keys.add(o.what());
-            for (var in : pt.details.getInputs()) {
-                var poss = in.getPossibleInputs();
-                if (poss.length > 0) keys.add(poss[0].what());
-            }
         }
 
-        var all = new KeyCounter();
-        logic.getAllItems(all);
-        for (var e : all) keys.add(e.getKey());
-        if (d.finalOutput != null) keys.add(d.finalOutput.what());
-
-        for (var k : keys) {
-            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), logic.getPendingOutputs(k)));
+        Perf.lap("keyset");
+        // Items in the CPU that no step makes or uses. Building AE2's complete list is slow (it copies the whole job),
+        // so the parts that matter are read directly and the complete list is only a once-per-second safety net.
+        if (now - jt.otherKeysTick >= 20) {
+            jt.otherKeysTick = now;
+            var all = new KeyCounter();
+            logic.getAllItems(all);
+            Set<AEKey> other = new LinkedHashSet<>();
+            for (var e : all) if (!jt.hasKey(e.getKey())) other.add(e.getKey());
+            jt.otherKeys = other;
         }
+        Set<AEKey> extra = new LinkedHashSet<>(jt.otherKeys);
+        for (var e : logic.getInventory().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        for (var e : ja.ae2lattice$getWaitingFor().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        if (d.finalOutput != null && !jt.hasKey(d.finalOutput.what())) extra.add(d.finalOutput.what());
+        Perf.lap("items");
+        for (int i = 0; i < pending.length; i++) {
+            var k = jt.keys.get(i);
+            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending[i]));
+        }
+        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), 0));
+        Perf.lap("amounts");
+        if (VERIFY) verifyPending(logic, d);
 
         d.events = jt.eventsSince(sub.eventSeq);
         sub.eventSeq = jt.lastSeq();
         sub.logState("job running, " + jt.patterns.size() + " pattern(s), output "
                 + (d.finalOutput != null ? d.finalOutput.what().getId() : "?"));
         return d;
+    }
+
+    /** Developer check (bench marker with verify=1): our numbers must equal AE2's own. Slow, never on for players. */
+    static final boolean VERIFY = dev.ae2lattice.dev.DevMode.ENABLED
+            && dev.ae2lattice.dev.DevMode.intParam("verify", 0) != 0;
+    private static long verified, mismatched;
+
+    private static void verifyPending(appeng.crafting.execution.CraftingCpuLogic logic, SnapshotData d) {
+        for (var k : d.keys) {
+            verified++;
+            if (k.pending() != logic.getPendingOutputs(k.key())) mismatched++;
+        }
+        dev.ae2lattice.Lattice.LOG.info("Lattice verify: pending outputs {} checked, {} mismatched", verified, mismatched);
     }
 
     /** Mirrors AE2's CraftingService.insertIntoCpus: returned items go to the first CPU (in its set order) waiting. */
@@ -229,14 +268,7 @@ final class SnapshotBuilder {
         var grid = cpu.getGrid();
         if (grid == null || !(grid.getCraftingService() instanceof CraftingService cs)) return;
         for (var key : waiting) {
-            boolean known = false;
-            for (var pt : jt.patterns.values()) {
-                if (pt.produces(key)) {
-                    known = true;
-                    break;
-                }
-            }
-            if (known) continue;
+            if (jt.producers.containsKey(key)) continue;
             for (var pattern : cs.getCraftingFor(key)) {
                 jt.track(pattern);
                 break;

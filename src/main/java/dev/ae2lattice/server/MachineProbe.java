@@ -93,9 +93,35 @@ final class MachineProbe {
         if (f.getLevel() != null) {
             RecipeType<? extends AbstractCookingRecipe> type = f instanceof BlastFurnaceBlockEntity ? RecipeType.BLASTING
                     : f instanceof SmokerBlockEntity ? RecipeType.SMOKING : RecipeType.SMELTING;
-            rid = f.getLevel().getRecipeManager().getRecipeFor(type, f, f.getLevel()).map(r -> r.getId()).orElse(null);
+            rid = cookingRecipe(type, f, input);
         }
         return new Reading(st, progress, total, null, Set.of(), consuming, List.of(), rid);
+    }
+
+    private record CookKey(RecipeType<?> type, appeng.api.stacks.AEItemKey input) {}
+
+    /**
+     * Answers of the recipe search below. A /reload creates a new RecipeManager; mods can also swap recipes inside the
+     * same one, so answers are never kept longer than 10 seconds.
+     */
+    private static final Map<CookKey, java.util.Optional<ResourceLocation>> COOKING = new java.util.HashMap<>();
+    private static java.lang.ref.WeakReference<Object> cookingManager = new java.lang.ref.WeakReference<>(null);
+    private static long cookingSince;
+
+    /** Cooking recipes only look at the input slot, so the (slow) search is done once per input item. */
+    @Nullable
+    private static ResourceLocation cookingRecipe(RecipeType<? extends AbstractCookingRecipe> type,
+            AbstractFurnaceBlockEntity f, ItemStack input) {
+        var level = f.getLevel();
+        var manager = level.getRecipeManager();
+        long now = ServerHooks.tick();
+        if (cookingManager.get() != manager || now - cookingSince > 200 || COOKING.size() > 4096) {
+            COOKING.clear();
+            cookingSince = now;
+            cookingManager = new java.lang.ref.WeakReference<>(manager);
+        }
+        return COOKING.computeIfAbsent(new CookKey(type, appeng.api.stacks.AEItemKey.of(input)),
+                k -> manager.getRecipeFor(type, f, level).map(r -> r.getId())).orElse(null);
     }
 
     /** AE2 molecular assembler: progress 0-100 %, powered, and the pattern it's working on. */

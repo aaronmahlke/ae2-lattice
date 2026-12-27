@@ -23,6 +23,7 @@ public class Lattice {
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, LatticeConfig.SERVER_SPEC);
         LatticeNetwork.register();
         MinecraftForge.EVENT_BUS.register(ServerHooks.class);
+        if (dev.ae2lattice.dev.DevMode.ENABLED) MinecraftForge.EVENT_BUS.register(dev.ae2lattice.dev.StressRig.class);
         FMLJavaModLoadingContext.get().getModEventBus().addListener(this::commonSetup);
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> dev.ae2lattice.client.ClientInit::init);
     }

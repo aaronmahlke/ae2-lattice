@@ -20,6 +20,18 @@ public final class ClientState {
     private static String lastLogged = "";
 
     public static void accept(SnapshotData data) {
+        if (!dev.ae2lattice.dev.Perf.ON) {
+            acceptImpl(data);
+            return;
+        }
+        long t0 = System.nanoTime();
+        acceptImpl(data);
+        dev.ae2lattice.dev.Perf.applyNs += System.nanoTime() - t0;
+    }
+
+    private static void acceptImpl(SnapshotData data) {
+        // changes for a CPU we just switched away from; the complete data for the new one is on its way
+        if (data.delta && data.jobUid != MODEL.jobUid) return;
         long now = Util.getMillis();
         receivedSinceSubscribe = true;
         lastEmptyReason = data.hasJob ? 0 : data.emptyReason;

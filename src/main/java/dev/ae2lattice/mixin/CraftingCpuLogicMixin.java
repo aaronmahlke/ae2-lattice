@@ -36,10 +36,15 @@ public abstract class CraftingCpuLogicMixin {
     private boolean ae2lattice$observePush(ICraftingProvider provider, IPatternDetails details, KeyCounter[] inputs) {
         boolean pushed = provider.pushPattern(details, inputs);
         if (pushed) {
+            long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
             try {
                 LatticeTracker.onPush(cluster, details, provider);
             } catch (Throwable t) {
                 Lattice.LOG.debug("Lattice: failed to record push", t);
+            }
+            if (dev.ae2lattice.dev.Perf.ON) {
+                dev.ae2lattice.dev.Perf.hookNs += System.nanoTime() - t0;
+                dev.ae2lattice.dev.Perf.hookCalls++;
             }
         }
         return pushed;
@@ -64,6 +69,7 @@ public abstract class CraftingCpuLogicMixin {
         if (mode != Actionable.MODULATE || what == null || job == null || amount <= 0) {
             return;
         }
+        long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
         try {
             long waiting = ((ExecutingCraftingJobAccessor) job).ae2lattice$getWaitingFor()
                     .extract(what, amount, Actionable.SIMULATE);
@@ -72,6 +78,10 @@ public abstract class CraftingCpuLogicMixin {
             }
         } catch (Throwable t) {
             Lattice.LOG.debug("Lattice: failed to record return", t);
+        }
+        if (dev.ae2lattice.dev.Perf.ON) {
+            dev.ae2lattice.dev.Perf.hookNs += System.nanoTime() - t0;
+            dev.ae2lattice.dev.Perf.hookCalls++;
         }
     }
 }

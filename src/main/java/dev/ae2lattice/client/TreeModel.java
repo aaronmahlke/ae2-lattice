@@ -34,9 +34,23 @@ public final class TreeModel {
         public long pulseUntil;
         public boolean critical;
 
+        // what the card shows, filled in by TreeOverlay.view() once per server update
+        long viewVersion = -1;
+        Status status;
+        @Nullable
+        PatternState state;
+        String name, line1, line2, chipName, chipStatus;
+        /** the item to draw; empty for fluids etc. */
+        final net.minecraft.world.item.ItemStack icon;
+        @Nullable
+        SnapshotData.MachineInfo chip;
+        boolean chipJam, chipHere;
+        int chipStatusX;
+
         Node(AEKey key, int patternId) {
             this.key = key;
             this.patternId = patternId;
+            this.icon = key instanceof appeng.api.stacks.AEItemKey ik ? ik.toStack() : net.minecraft.world.item.ItemStack.EMPTY;
         }
 
         public boolean isLeaf() {
@@ -49,6 +63,11 @@ public final class TreeModel {
         public final AEKey key;
         public long perRun;
         public boolean critical;
+
+        // cached by TreeOverlay
+        int[][] path;
+        String label;
+        long labelNeed;
 
         Edge(Node from, Node to, AEKey key, long perRun) {
             this.from = from;
@@ -64,6 +83,12 @@ public final class TreeModel {
     public SnapshotData last;
     public long lastUpdateMs;
     public boolean layoutChanged;
+    /** Goes up with every change; views computed for an older version are stale. */
+    long version;
+    /** Goes up when the cards move or are replaced. */
+    long layoutId;
+    private long problemVersion = -1;
+    private boolean problem;
 
     public final Map<Integer, PatternInfo> patterns = new LinkedHashMap<>();
     public final Map<Integer, PatternState> states = new HashMap<>();
@@ -77,6 +102,8 @@ public final class TreeModel {
     public float minX, minY, maxX, maxY;
 
     void clear() {
+        version++;
+        layoutId++;
         hasJob = false;
         jobUid = 0;
         last = null;
@@ -96,6 +123,8 @@ public final class TreeModel {
             clear();
             return had;
         }
+        // changes for a job we don't have (we just switched CPUs): the complete snapshot is on its way
+        if (d.delta && d.jobUid != jobUid) return false;
         boolean newJob = d.jobUid != jobUid;
         if (newJob) {
             clear();
@@ -104,16 +133,14 @@ public final class TreeModel {
         hasJob = true;
         last = d;
         lastUpdateMs = nowMs;
+        version++;
         if (d.structure != null) {
-            patterns.clear();
+            if (!d.moreStructure) patterns.clear();
             for (var p : d.structure) patterns.put(p.id(), p);
             rebuild();
             layoutChanged = true;
         }
-        states.clear();
-        for (var s : d.states) states.put(s.id(), s);
-        keys.clear();
-        for (var k : d.keys) keys.put(k.key(), k);
+        dev.ae2lattice.net.SnapshotDelta.apply(d, states, keys);
         return newJob;
     }
 
@@ -121,6 +148,7 @@ public final class TreeModel {
     // graph
 
     private void rebuild() {
+        layoutId++;
         nodes.clear();
         byPattern.clear();
         edges.clear();
@@ -329,7 +357,11 @@ public final class TreeModel {
     }
 
     public boolean anyProblem() {
-        for (var s : states.values()) if (hasProblem(s)) return true;
-        return false;
+        if (problemVersion != version) {
+            problemVersion = version;
+            problem = false;
+            for (var s : states.values()) if (hasProblem(s)) problem = true;
+        }
+        return problem;
     }
 }
