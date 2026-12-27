@@ -50,7 +50,7 @@ public final class LatticeBench {
             Files.deleteIfExists(DevMode.MARKER);
         } catch (Exception ignored) {
         }
-        boolean world = DevMode.param("mode", "synthetic").equals("world");
+        boolean world = !DevMode.param("mode", "synthetic").equals("synthetic");
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent e) -> {
             if (e.phase == TickEvent.Phase.START) Frames.frame();
         });
@@ -174,6 +174,10 @@ public final class LatticeBench {
                         return;
                     }
                     if (++stableTicks < 100 && m.patterns.size() < StressRig.expectedSteps) return;
+                    if (DevMode.param("mode", "").equals("chaos")) {
+                        state = 3;
+                        return;
+                    }
                     out.append("\n=== ").append(DevMode.param("label", "run")).append("  ")
                             .append(java.time.LocalDateTime.now().withNano(0)).append('\n')
                             .append("steps ").append(StressRig.expectedSteps).append(" (")
@@ -219,6 +223,11 @@ public final class LatticeBench {
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
                     }
+                }
+                case 3 -> {
+                    if (!ChaosBench.tick()) return;
+                    write(ChaosBench.result());
+                    finish();
                 }
                 default -> {}
             }

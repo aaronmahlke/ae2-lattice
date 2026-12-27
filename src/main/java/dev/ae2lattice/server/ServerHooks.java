@@ -71,7 +71,7 @@ public final class ServerHooks {
     public static void onServerTick(TickEvent.ServerTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         tick++;
-        if (SUBS.isEmpty()) return;
+        if (SUBS.isEmpty() || devPause) return;
         int interval;
         try {
             interval = LatticeConfig.UPDATE_INTERVAL_TICKS.get();
@@ -106,22 +106,51 @@ public final class ServerHooks {
                 long b0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
                 var data = SnapshotBuilder.build(cpu, entry.getValue());
                 if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
-                if (data != null) {
-                    var sub = entry.getValue();
-                    var out = dev.ae2lattice.net.SnapshotDelta.split(
-                            sub.sent.next(data, data.newView, (int) (tick - sub.lastSentTick)));
-                    sub.lastSentTick = tick;
-                    if (sub.mirror != null) {
-                        var result = sub.mirror.check(out, data);
-                        if (result != null) Lattice.LOG.info("Lattice verify: {}", result);
-                    }
-                    for (var part : out) LatticeNetwork.sendTo(player, part);
-                }
+                if (data != null) for (var part : changes(entry.getValue(), data)) LatticeNetwork.sendTo(player, part);
+                if (SnapshotBuilder.VERIFY) devSecondViewer(cpu);
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);
                 entry.setValue(new Subscription(player.getGameProfile().getName())); // start over with a complete one
             }
         }
+    }
+
+    private static java.util.List<dev.ae2lattice.net.SnapshotData> changes(Subscription sub, dev.ae2lattice.net.SnapshotData data) {
+        var out = dev.ae2lattice.net.SnapshotDelta.split(sub.sent.next(data, data.newView, (int) (tick - sub.lastSentTick)));
+        sub.lastSentTick = tick;
+        if (sub.mirror != null) {
+            var result = sub.mirror.check(out, data);
+            if (result != null) Lattice.LOG.info("Lattice verify: {}", result);
+            if (sub.mirror.wrong() > 0) devWrong = true;
+            devChecked += data.states.size() + data.keys.size();
+        }
+        return out;
+    }
+
+    // ---- developer checks (see ChaosBench)
+    public static volatile boolean devPause;
+    private static boolean devWrong;
+    private static long devChecked;
+    private static Subscription devSecond;
+
+    /** Someone else watching the same CPU: joins and leaves at random, gets updates at irregular times. */
+    private static void devSecondViewer(CraftingCPUCluster cpu) {
+        var rnd = java.util.concurrent.ThreadLocalRandom.current();
+        if (devSecond == null || rnd.nextInt(40) == 0) devSecond = new Subscription("second viewer");
+        if (rnd.nextInt(3) != 0) return;
+        var data = SnapshotBuilder.build(cpu, devSecond);
+        if (data != null) changes(devSecond, data);
+    }
+
+    public static String devVerifyResult() {
+        return devChecked + " values compared for two viewers, " + (devWrong ? "SOME WRONG (see log)" : "0 wrong");
+    }
+
+    public static String devCompare(UUID player, boolean hasJob, long job, int patterns,
+            Map<Integer, dev.ae2lattice.net.SnapshotData.PatternState> states,
+            Map<appeng.api.stacks.AEKey, dev.ae2lattice.net.SnapshotData.KeyState> keys) {
+        var sub = SUBS.get(player);
+        return sub == null ? "not subscribed" : sub.sent.compare(hasJob, job, patterns, states, keys);
     }
 
     @SubscribeEvent

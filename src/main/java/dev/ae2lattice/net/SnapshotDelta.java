@@ -39,6 +39,20 @@ public final class SnapshotDelta {
             keys.clear();
         }
 
+        /** Developer check: is this exactly what the client has? @return what's wrong, or null */
+        @Nullable
+        public String compare(boolean hasJob, long clientJob, int patterns, Map<Integer, PatternState> cs, Map<AEKey, KeyState> ck) {
+            if (hasJob != valid) return "server " + (valid ? "sent a job" : "sent no job") + ", client " + (hasJob ? "has one" : "has none");
+            if (!valid) return null;
+            if (clientJob != jobUid) return "different job";
+            if (cs.size() != states.size() || patterns != states.size()) return cs.size() + " steps and " + patterns + " patterns, server sent " + states.size();
+            if (ck.size() != keys.size()) return ck.size() + " items, server sent " + keys.size();
+            int wrong = 0;
+            for (var s : states.values()) if (cs.get(s.id()) == null || !isPredicted(cs.get(s.id()), s, 0)) wrong++;
+            for (var k : keys.values()) if (!k.equals(ck.get(k.key()))) wrong++;
+            return wrong == 0 ? null : wrong + " values differ";
+        }
+
         /** Turns a complete snapshot into the one to send. The complete one is not modified. */
         public SnapshotData next(SnapshotData full, boolean newView, int ticks) {
             if (!full.hasJob) {
@@ -236,7 +250,16 @@ public final class SnapshotDelta {
         private final Map<Integer, PatternState> states = new HashMap<>();
         private final Map<AEKey, KeyState> keys = new HashMap<>();
         private int steps;
-        private long checked, wrong;
+        long checked, wrong;
+
+        public long wrong() {
+            return wrong;
+        }
+
+        public long checked() {
+            return checked;
+        }
+
 
         @Nullable
         public String check(List<SnapshotData> parts, SnapshotData full) {

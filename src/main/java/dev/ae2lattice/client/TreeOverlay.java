@@ -150,6 +150,24 @@ public final class TreeOverlay {
     /** Freezes all animations so two pictures can be compared exactly. */
     static long benchNow = -1;
 
+    /** Zoom, and position within the tree (0..1). */
+    static void benchCamera(float z, float fx, float fy) {
+        var m = ClientState.MODEL;
+        zoom = z;
+        camX = m.minX + (m.maxX - m.minX) * fx - (gx1 - gx0) / zoom / 2;
+        camY = m.minY + (m.maxY - m.minY) * fy - (gy1 - gy0) / zoom / 2;
+    }
+
+    /** Shows the step with the most inputs. */
+    static void benchHub() {
+        Node hub = null;
+        for (var n : ClientState.MODEL.nodes) if (hub == null || n.in.size() > hub.in.size()) hub = n;
+        if (hub == null) return;
+        zoom = 0.8f;
+        camX = hub.x - (gx1 - gx0) / zoom * 0.6f;
+        camY = hub.y - (gy1 - gy0) / zoom / 2;
+    }
+
     static String benchVisible() {
         return visible.size() + " cards";
     }
@@ -667,6 +685,8 @@ public final class TreeOverlay {
         return e.path;
     }
 
+    private static final float MAX_LANES_WIDTH = 44; // of the 65 between two columns
+
     private static int[][] computeEdgePath(Edge e) {
         int H = TreeModel.NODE_H;
         // ports ordered by where the other card sits (top card -> top port), so neighbouring lines never cross
@@ -680,14 +700,16 @@ public final class TreeOverlay {
         // (outermost source gets the lane closest to the card) -> lines into one card never cross
         float ty = e.to.y + H / 2f, sy = e.from.y + H / 2f;
         boolean above = sy < ty;
-        int lane = 0;
+        int lane = 0, others = 0;
         for (var o : e.to.in) {
             if (o == e) continue;
             float oy = o.from.y + H / 2f;
             if ((oy < ty) != above) continue;
+            others++;
             if (above ? oy < sy : oy > sy) lane++;
         }
-        int xm = x2 - 8 - lane * 4;
+        // 4 pixels apart; steps with lots of inputs squeeze their lanes so they stay in the gap between the columns
+        int xm = x2 - 8 - Math.round(lane * Math.min(4f, MAX_LANES_WIDTH / Math.max(1, others)));
         return new int[][] { { x1, y1 }, { xm, y1 }, { xm, y2 }, { x2, y2 } };
     }
 
@@ -701,7 +723,7 @@ public final class TreeOverlay {
             String amount = e.key.formatAmount(need, AmountFormat.SLOT);
             String s = amount + " needed";
             float room = p[1][0] - p[0][0] - 6;
-            e.label = font.width(s) * 0.55f > room ? amount + "Ã—" : s;
+            e.label = font.width(s) * 0.55f > room ? amount + "×" : s;
             e.labelNeed = need;
         }
         return e.label;
@@ -1293,16 +1315,18 @@ public final class TreeOverlay {
             }
 
             int serial = cpu.serial();
-            hits.add(new Hit(x, y, x + 67, y + 22, () -> {
-                if (serial == sm.getSelectedCpuSerial()) return; // already showing this CPU
-                sm.selectCpu(serial);
-                ClientState.MODEL.clear();
-                ClientState.resubscribe();
-                needFit = true;
-                flyers.clear();
-            }, null, mx >= x && mx < x + 67 && my >= y && my < y + 22 ? cpuTooltipRich(cpu, name) : null));
+            hits.add(new Hit(x, y, x + 67, y + 22, () -> switchCpu(sm, serial), null, mx >= x && mx < x + 67 && my >= y && my < y + 22 ? cpuTooltipRich(cpu, name) : null));
             y += 22 + 1;
         }
+    }
+
+    static void switchCpu(CraftingStatusMenu sm, int serial) {
+        if (serial == sm.getSelectedCpuSerial()) return; // already showing this CPU
+        sm.selectCpu(serial);
+        ClientState.MODEL.clear();
+        ClientState.resubscribe(); // ask the server for the full tree of the new CPU
+        needFit = true;
+        flyers.clear();
     }
 
     private static String formatStorage(long bytes) {

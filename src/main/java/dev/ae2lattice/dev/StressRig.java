@@ -73,6 +73,8 @@ public final class StressRig {
     public static volatile boolean ready;
     public static volatile int expectedSteps;
 
+    private static final boolean CHAOS = DevMode.param("mode", "").equals("chaos");
+
     private static Rig rig;
 
     private record Pat(List<GenericStack> in, List<GenericStack> out) {}
@@ -198,6 +200,7 @@ public final class StressRig {
             if (next != null) {
                 for (int child : next) {
                     int parent = cur.get(rnd.nextInt(cur.size()));
+                    if (CHAOS && k == 8 && child - next.get(0) < 90) parent = cur.get(0); // one step with lots of inputs
                     addInput(inputs.get(parent), keys.get(child), 1 + rnd.nextInt(2));
                 }
                 for (int parent : cur) {
@@ -265,6 +268,9 @@ public final class StressRig {
             var b = dy == 1 ? AEBlocks.CRAFTING_ACCELERATOR.block() : AEBlocks.CRAFTING_STORAGE_256K.block();
             level.setBlock(new BlockPos(ox - 5 + dx, oy + dy, oz + dz), b.defaultBlockState(), 3);
         }
+        if (CHAOS) for (int dx = 0; dx < 2; dx++) for (int dy = 0; dy < 2; dy++) for (int dz = 0; dz < 2; dz++) {
+            level.setBlock(new BlockPos(ox + dx, oy + 1 + dy, oz + dz), AEBlocks.CRAFTING_STORAGE_256K.block().defaultBlockState(), 3);
+        }
         r.terminal = new BlockPos(ox - 1, oy, oz + 1);
         command(r, String.format("setblock %d %d %d ae2:cable_bus{cable:{id:\"ae2:fluix_glass_cable\"},up:{id:\"ae2:crafting_terminal\"}}",
                 r.terminal.getX(), r.terminal.getY(), r.terminal.getZ()));
@@ -314,6 +320,7 @@ public final class StressRig {
         r.tick++;
         try {
             if (r.stage >= 5) processFakeMachines(r);
+            if (chaosJob != null && chaosJob.getAsBoolean()) chaosJob = null;
             if (r.wait > 0) {
                 r.wait--;
                 return;
@@ -460,6 +467,81 @@ public final class StressRig {
         status = "ready";
         Lattice.LOG.info("Lattice stress rig: ready (cpu serial {})", serial);
     }
+
+    private static Object field(Object o, String name, Object value) throws Exception {
+        var f = CraftingCPUCluster.class.getDeclaredField(name);
+        f.setAccessible(true);
+        var old = f.get(o);
+        if (value != null) f.set(o, value);
+        return old;
+    }
+
+    private static Object realStorage, realAccelerators;
+
+    /** One nasty thing for {@code ChaosBench}. Server thread. */
+    public static void chaos(String op) {
+        var r = rig;
+        if (r == null) return;
+        try {
+            var small = r.level.getBlockEntity(r.providers.get(0).above()) instanceof appeng.blockentity.crafting.CraftingBlockEntity c
+                    ? c.getCluster() : null;
+            var big = r.level.getBlockEntity(r.origin.offset(-5, 0, 0)) instanceof appeng.blockentity.crafting.CraftingBlockEntity c
+                    ? c.getCluster() : null;
+            switch (op) {
+                case "names" -> {
+                    for (var c : new CraftingCPUCluster[] { small, big }) {
+                        field(c, "myName", Component.literal(c == big ? "Transfinite Compute Nexus" : "Omni-Computation Core of Doom"));
+                    }
+                    realStorage = field(small, "storage", Long.MAX_VALUE);
+                    realAccelerators = field(small, "accelerator", Integer.MAX_VALUE);
+                }
+                case "unnames" -> {
+                    field(small, "storage", realStorage);
+                    field(small, "accelerator", realAccelerators);
+                }
+                case "job2" -> {
+                    // something a chest-machine makes from raw materials only, so it finishes quickly
+                    var node = providerNode(r);
+                    var cs = node.getGrid().getCraftingService();
+                    appeng.api.networking.security.IActionHost host = () -> node;
+                    var src = IActionSource.ofPlayer(r.player, host);
+                    for (var m : r.machines) for (var p : m.patterns) {
+                        if (!m.fake || !p.in().stream().allMatch(i -> r.leaves.contains(i.what()))) continue;
+                        var calc = cs.beginCraftingCalculation(r.level, () -> src, p.out().get(0).what(), 40,
+                                CalculationStrategy.REPORT_MISSING_ITEMS);
+                        chaosJob = () -> {
+                            if (!calc.isDone()) return false;
+                            try {
+                                var res = cs.submitJob(calc.get(), null, small, false, src);
+                                Lattice.LOG.info("Lattice stress rig: small job submitted: {}", res.successful() ? "ok" : res.errorCode());
+                            } catch (Exception e) {
+                                Lattice.LOG.error("Lattice stress rig: small job failed", e);
+                            }
+                            return true;
+                        };
+                        return;
+                    }
+                }
+                case "break" -> {
+                    for (int i = 0; i < r.machines.size(); i++) {
+                        if (i % 3 == 0) r.level.setBlock(r.machines.get(i).pos, Blocks.AIR.defaultBlockState(), 3);
+                        if (i % 7 == 3) r.level.setBlock(r.providers.get(i), Blocks.AIR.defaultBlockState(), 3);
+                        if (i % 5 == 1) r.level.setBlock(r.machines.get(i).pos, Blocks.BLAST_FURNACE.defaultBlockState(), 3);
+                    }
+                }
+                case "open" -> openMenu(r);
+                case "cancel" -> {
+                    big.cancelJob();
+                    small.cancelJob();
+                }
+                default -> throw new IllegalArgumentException(op);
+            }
+        } catch (Throwable t) {
+            Lattice.LOG.error("Lattice stress rig: chaos '{}' failed", op, t);
+        }
+    }
+
+    private static java.util.function.BooleanSupplier chaosJob;
 
     /** Chests act as machines: every 40 ticks, whole input sets in a chest become the pattern's outputs. */
     private static void processFakeMachines(Rig r) {
