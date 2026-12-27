@@ -82,6 +82,7 @@ final class SnapshotBuilder {
             d.structure = structure;
             sub.structureVersion = jt.structureVersion;
         }
+        d.newView = newView;
         if (newView) {
             sub.cpu = new WeakReference<>(cpu);
             sub.jobUid = jt.uid;
@@ -185,7 +186,7 @@ final class SnapshotBuilder {
     }
 
     /** Developer check (bench marker with verify=1): our numbers must equal AE2's own. Slow, never on for players. */
-    private static final boolean VERIFY = dev.ae2lattice.dev.DevMode.ENABLED
+    static final boolean VERIFY = dev.ae2lattice.dev.DevMode.ENABLED
             && dev.ae2lattice.dev.DevMode.intParam("verify", 0) != 0;
     private static long verified, mismatched;
 

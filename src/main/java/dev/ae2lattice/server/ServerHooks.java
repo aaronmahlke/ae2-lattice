@@ -45,6 +45,12 @@ public final class ServerHooks {
         int structureVersion = -1;
         long eventSeq;
         long lastEmptySentTick = Long.MIN_VALUE / 2;
+        /** What this viewer's client has, so only changes are sent. */
+        final dev.ae2lattice.net.SnapshotDelta.Sent sent = new dev.ae2lattice.net.SnapshotDelta.Sent();
+        long lastSentTick;
+        @org.jetbrains.annotations.Nullable
+        final dev.ae2lattice.net.SnapshotDelta.Mirror mirror =
+                SnapshotBuilder.VERIFY ? new dev.ae2lattice.net.SnapshotDelta.Mirror() : null;
     }
 
     public static long tick() {
@@ -100,9 +106,19 @@ public final class ServerHooks {
                 long b0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
                 var data = SnapshotBuilder.build(cpu, entry.getValue());
                 if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
-                if (data != null) LatticeNetwork.sendTo(player, data);
+                if (data != null) {
+                    var sub = entry.getValue();
+                    var out = sub.sent.next(data, data.newView, (int) (tick - sub.lastSentTick));
+                    sub.lastSentTick = tick;
+                    if (sub.mirror != null) {
+                        var result = sub.mirror.check(out, data);
+                        if (result != null) Lattice.LOG.info("Lattice verify: {}", result);
+                    }
+                    LatticeNetwork.sendTo(player, out);
+                }
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);
+                entry.setValue(new Subscription(player.getGameProfile().getName())); // start over with a complete one
             }
         }
     }

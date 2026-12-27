@@ -96,6 +96,8 @@ public final class TreeModel {
             clear();
             return had;
         }
+        // changes for a job we don't have (we just switched CPUs): the complete snapshot is on its way
+        if (d.delta && d.jobUid != jobUid) return false;
         boolean newJob = d.jobUid != jobUid;
         if (newJob) {
             clear();
@@ -110,10 +112,7 @@ public final class TreeModel {
             rebuild();
             layoutChanged = true;
         }
-        states.clear();
-        for (var s : d.states) states.put(s.id(), s);
-        keys.clear();
-        for (var k : d.keys) keys.put(k.key(), k);
+        dev.ae2lattice.net.SnapshotDelta.apply(d, states, keys);
         return newJob;
     }
 

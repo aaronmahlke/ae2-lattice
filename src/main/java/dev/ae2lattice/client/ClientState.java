@@ -30,6 +30,8 @@ public final class ClientState {
     }
 
     private static void acceptImpl(SnapshotData data) {
+        // changes for a CPU we just switched away from; the complete data for the new one is on its way
+        if (data.delta && data.jobUid != MODEL.jobUid) return;
         long now = Util.getMillis();
         receivedSinceSubscribe = true;
         lastEmptyReason = data.hasJob ? 0 : data.emptyReason;

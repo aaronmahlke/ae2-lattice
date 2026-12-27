@@ -17,7 +17,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class LatticeNetwork {
     /** Bump whenever packet contents change, so mismatched client/server versions are caught on join. */
-    private static final String PROTOCOL = "9";
+    private static final String PROTOCOL = "10";
 
     /** Optional on both sides: clients without Lattice can join servers with it and vice versa. */
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
