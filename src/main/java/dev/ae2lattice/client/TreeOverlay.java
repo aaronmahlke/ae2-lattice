@@ -136,6 +136,8 @@ public final class TreeOverlay {
     /** Frees everything cached on the graphics card (screen closed, resources reloaded). Render thread only. */
     static void clearCache() {
         cache.clear();
+        dots.close();
+        dotStep = 0;
     }
 
     private static void setTreeMode(boolean on) {
@@ -583,8 +585,14 @@ public final class TreeOverlay {
         List<Component> tooltip = null;
 
         pose.pushPose();
-        pose.translate(gx0 - camX * zoom, gy0 - camY * zoom, 0);
+        // whole screen pixels, so nothing shimmers while dragging
+        double guiScale = mc.getWindow().getGuiScale();
+        pose.translate(Math.round((gx0 - camX * zoom) * guiScale) / guiScale, Math.round((gy0 - camY * zoom) * guiScale) / guiScale, 0);
         pose.scale(zoom, zoom, 1);
+        // Zoomed out, one unit is less than a screen pixel and thin things would randomly disappear.
+        float pixel = (float) (1 / (zoom * guiScale));
+        thin = Math.max(1, pixel * 1.01f);
+        float lineWidth = lineWidth(pixel);
 
         // visible world rect (+ margin); anything outside is skipped
         float vx0 = (float) camX - 8, vy0 = (float) camY - 8;
@@ -595,7 +603,7 @@ public final class TreeOverlay {
         boolean cached = !GraphCache.broken && LatticeConfig.CACHED_RENDERING.get();
         if (cached) {
             try {
-                cache.prepare(model, font, detail, vx0, vy0, vx1, vy1);
+                cache.prepare(model, font, detail, lineWidth, vx0, vy0, vx1, vy1);
             } catch (Throwable t) {
                 cacheFailed(t);
                 cached = false;
@@ -606,11 +614,10 @@ public final class TreeOverlay {
         if (cached) {
             fromCache(() -> cache.drawLines(g));
         } else {
+            var b = g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui());
             for (var e : model.edges) {
                 if (hidden(e, vx0, vy0, vx1, vy1)) continue;
-                var p = edgePath(e);
-                int col = model.edgeLive(e) ? C_LINE_LIVE : C_LINE_DONE;
-                for (int i = 0; i < 3; i++) line(g, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], col);
+                linePieces(b, pose.last().pose(), edgePath(e), lineWidth, model.edgeLive(e) ? C_LINE_LIVE : C_LINE_DONE);
             }
         }
         dev.ae2lattice.dev.Perf.frameLap("lines");
@@ -702,6 +709,34 @@ public final class TreeOverlay {
         }
     }
 
+    /** Width of a line that should look one pixel thin, in tree units (at least one screen pixel). */
+    private static float thin = 1;
+
+    /** Same for the connecting lines, in a few steps only: they're cached and rebuilt when it changes. */
+    private static float lineWidth(float pixel) {
+        if (pixel <= 1) return 1;
+        for (float w : LINE_WIDTHS) if (w >= pixel * 1.01f) return w;
+        return LINE_WIDTHS[LINE_WIDTHS.length - 1];
+    }
+
+    private static final float[] LINE_WIDTHS = { 1.25f, 1.5f, 1.75f, 2, 2.5f, 3, 3.5f, 4 };
+
+    /** Like GuiGraphics.fill, but not limited to whole units. */
+    static void rect(com.mojang.blaze3d.vertex.VertexConsumer b, org.joml.Matrix4f m, float x0, float y0, float x1, float y1, int color) {
+        b.vertex(m, x0, y0, 0).color(color).endVertex();
+        b.vertex(m, x0, y1, 0).color(color).endVertex();
+        b.vertex(m, x1, y1, 0).color(color).endVertex();
+        b.vertex(m, x1, y0, 0).color(color).endVertex();
+    }
+
+    /** The three pieces of a connecting line. */
+    static void linePieces(com.mojang.blaze3d.vertex.VertexConsumer b, org.joml.Matrix4f m, int[][] p, float width, int color) {
+        for (int i = 0; i < 3; i++) {
+            rect(b, m, Math.min(p[i][0], p[i + 1][0]), Math.min(p[i][1], p[i + 1][1]),
+                    Math.max(p[i][0], p[i + 1][0]) + width, Math.max(p[i][1], p[i + 1][1]) + width, color);
+        }
+    }
+
     private static boolean hidden(Edge e, float vx0, float vy0, float vx1, float vy1) {
         return Math.max(e.from.x, e.to.x) + TreeModel.NODE_W < vx0 || Math.min(e.from.x, e.to.x) > vx1
                 || Math.max(e.from.y, e.to.y) + TreeModel.NODE_H < vy0 || Math.min(e.from.y, e.to.y) > vy1;
@@ -717,7 +752,7 @@ public final class TreeOverlay {
         return e.path;
     }
 
-    private static final float MAX_LANES_WIDTH = 44; // of the 65 between two columns
+    private static final int MAX_LANES = 12; // 44 of the 65 pixels between two columns
 
     private static int[][] computeEdgePath(Edge e) {
         int H = TreeModel.NODE_H;
@@ -740,8 +775,9 @@ public final class TreeOverlay {
             others++;
             if (above ? oy < sy : oy > sy) lane++;
         }
-        // 4 pixels apart; steps with lots of inputs squeeze their lanes so they stay in the gap between the columns
-        int xm = x2 - 8 - Math.round(lane * Math.min(4f, MAX_LANES_WIDTH / Math.max(1, others)));
+        // 4 pixels apart; with lots of inputs, neighbouring lines share a lane so they all fit between the columns
+        if (others >= MAX_LANES) lane = lane * (MAX_LANES - 1) / others;
+        int xm = x2 - 8 - lane * 4;
         return new int[][] { { x1, y1 }, { xm, y1 }, { xm, y2 }, { x2, y2 } };
     }
 
@@ -866,8 +902,9 @@ public final class TreeOverlay {
             case DONE -> C_DONE;
         };
         int border = st == Status.STALLED ? 0xFF990000 : n == model.root ? 0xFF1E1E1E : 0xFF555555;
-        g.fill(x - 1, y - 1, x + W + 1, y + H + 1, border);
-        if (n == model.root) g.fill(x - 2, y - 2, x + W + 2, y + H + 2, border);
+        float bw = n == model.root ? 2 * thin : thin;
+        rect(g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui()), g.pose().last().pose(),
+                x - bw, y - bw, x + W + bw, y + H + bw, border);
         g.fill(x, y, x + W, y + H, bg);
         if (now < n.pulseUntil) {
             int a = (int) (0x90 * (n.pulseUntil - now) / 300.0);
@@ -878,9 +915,12 @@ public final class TreeOverlay {
         if (m != null) {
             int cx0 = x + 6, cy0 = y + H + 1, cx1 = x + W - 6, cy1 = cy0 + TreeModel.CHIP_H;
             boolean hoverChip = mouseInGraph && wmx >= cx0 && wmx < cx1 && wmy >= cy0 && wmy < cy1;
-            g.fill(cx0, cy0, cx1, cy1, hoverChip ? 0xFF4F5AA0 : n.chipJam ? 0xFF7A2020 : 0xFF3A3F45);
+            var b = g.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui());
+            var pm = g.pose().last().pose();
+            // starts below the card's border, however thick that is
+            rect(b, pm, cx0, y + H + thin, cx1, cy1, hoverChip ? 0xFF4F5AA0 : n.chipJam ? 0xFF7A2020 : 0xFF3A3F45);
             if (n.chipHere && m.state() == MachineState.WORKING && m.hasProgress()) {
-                g.fill(cx0, cy1 - 1, cx0 + (int) ((cx1 - cx0) * m.fraction()), cy1, 0xFF66BB6A);
+                rect(b, pm, cx0, cy1 - thin, cx0 + (int) ((cx1 - cx0) * m.fraction()), cy1, 0xFF66BB6A);
             }
             if (hoverChip) {
                 hoverPanel = new PanelRequest(m, n.state, n.chipHere);
@@ -1618,9 +1658,35 @@ public final class TreeOverlay {
         int step = Math.round(20 * zoom);
         if (step < 9) return;   // zoomed far out: dots would be invisible noise and thousands of quads
         int ox = Math.floorMod(Math.round(-camX * zoom), step), oy = Math.floorMod(Math.round(-camY * zoom), step);
-        for (int x = gx0 + ox; x < gx1; x += step)
-            for (int y = gy0 + oy; y < gy1; y += step) g.fill(x, y, x + 1, y + 1, 0x18000000);
+        if (GraphCache.broken || !LatticeConfig.CACHED_RENDERING.get()) {
+            for (int x = gx0 + ox; x < gx1; x += step)
+                for (int y = gy0 + oy; y < gy1; y += step) g.fill(x, y, x + 1, y + 1, 0x18000000);
+            return;
+        }
+        // The pattern repeats, so one sheet a bit bigger than the view is enough; it only shifts while dragging.
+        // On big screens this is tens of thousands of dots.
+        g.enableScissor(gx0, gy0, gx1, gy1);
+        fromCache(() -> {
+            int cols = (gx1 - gx0) / step + 1, rows = (gy1 - gy0) / step + 1;
+            if (step != dotStep || cols != dotCols || rows != dotRows) {
+                dots.rebuild(false, buffers -> {
+                    var b = buffers.getBuffer(net.minecraft.client.renderer.RenderType.gui());
+                    var identity = new org.joml.Matrix4f();
+                    for (int i = 0; i < cols; i++) for (int j = 0; j < rows; j++) {
+                        rect(b, identity, i * step, j * step, i * step + 1, j * step + 1, 0x18000000);
+                    }
+                });
+                dotStep = step;
+                dotCols = cols;
+                dotRows = rows;
+            }
+            dots.draw(g, gx0 + ox, gy0 + oy);
+        });
+        g.disableScissor();
     }
+
+    private static final Baked dots = new Baked();
+    private static int dotStep, dotCols, dotRows;
 
     private static void centered(GuiGraphics g, Font font, String s, int color) {
         g.drawString(font, s, (gx0 + gx1 - font.width(s)) / 2, (gy0 + gy1) / 2 - 8, color, false);

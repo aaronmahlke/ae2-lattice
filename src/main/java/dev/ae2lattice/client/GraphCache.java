@@ -65,6 +65,7 @@ final class GraphCache {
         final Baked lines = new Baked();
         boolean[] live;
         long checkedVersion = -1;
+        float width;
         float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
     }
 
@@ -111,8 +112,8 @@ final class GraphCache {
             for (var p : TreeOverlay.edgePath(e)) {
                 c.x0 = Math.min(c.x0, p[0] - 1);
                 c.y0 = Math.min(c.y0, p[1] - 1);
-                c.x1 = Math.max(c.x1, p[0] + 2);
-                c.y1 = Math.max(c.y1, p[1] + 2);
+                c.x1 = Math.max(c.x1, p[0] + 5);
+                c.y1 = Math.max(c.y1, p[1] + 5);
             }
         }
     }
@@ -120,15 +121,16 @@ final class GraphCache {
     // ---------------------------------------------------------------------------------------------
     // lines
 
-    private void prepareLines(TreeModel model, float vx0, float vy0, float vx1, float vy1) {
+    private void prepareLines(TreeModel model, float width, float vx0, float vy0, float vx1, float vy1) {
         shownLines.clear();
         for (var c : chunks) {
             if (c.x1 < vx0 || c.x0 > vx1 || c.y1 < vy0 || c.y0 > vy1) continue;
             shownLines.add(c);
-            if (c.checkedVersion != model.version) {
+            if (c.checkedVersion != model.version || c.width != width) {
                 c.checkedVersion = model.version;
-                boolean changed = c.live == null;
-                if (changed) c.live = new boolean[c.edges.size()];
+                boolean changed = c.live == null || c.width != width;
+                c.width = width;
+                if (c.live == null) c.live = new boolean[c.edges.size()];
                 for (int i = 0; i < c.live.length; i++) {
                     boolean live = model.edgeLive(c.edges.get(i));
                     changed |= live != c.live[i];
@@ -146,18 +148,10 @@ final class GraphCache {
 
     private static void bakeLines(EdgeChunk c, MultiBufferSource buffers) {
         var b = buffers.getBuffer(RenderType.gui());
+        var identity = new org.joml.Matrix4f();
         for (int i = 0; i < c.live.length; i++) {
-            var p = TreeOverlay.edgePath(c.edges.get(i));
-            int col = c.live[i] ? TreeOverlay.C_LINE_LIVE : TreeOverlay.C_LINE_DONE;
-            for (int j = 0; j < 3; j++) {
-                // same rectangles as TreeOverlay.line()
-                int ax = Math.min(p[j][0], p[j + 1][0]), bx = Math.max(p[j][0], p[j + 1][0]) + 1;
-                int ay = Math.min(p[j][1], p[j + 1][1]), by = Math.max(p[j][1], p[j + 1][1]) + 1;
-                b.vertex(ax, ay, 0).color(col).endVertex();
-                b.vertex(ax, by, 0).color(col).endVertex();
-                b.vertex(bx, by, 0).color(col).endVertex();
-                b.vertex(bx, ay, 0).color(col).endVertex();
-            }
+            TreeOverlay.linePieces(b, identity, TreeOverlay.edgePath(c.edges.get(i)), c.width,
+                    c.live[i] ? TreeOverlay.C_LINE_LIVE : TreeOverlay.C_LINE_DONE);
         }
     }
 
@@ -165,9 +159,9 @@ final class GraphCache {
     // cards
 
     /** Finds the tiles in view and rebuilds what changed in them. Call before the draw methods below. */
-    void prepare(TreeModel model, Font font, int detail, float vx0, float vy0, float vx1, float vy1) {
+    void prepare(TreeModel model, Font font, int detail, float lineWidth, float vx0, float vy0, float vx1, float vy1) {
         if (layout != model.layoutId) newLayout(model);
-        prepareLines(model, vx0, vy0, vx1, vy1);
+        prepareLines(model, lineWidth, vx0, vy0, vx1, vy1);
         if (DEV_BREAK.equals("prepare")) throw new IllegalStateException("broken on purpose");
         shown.clear();
         for (var t : tiles) {
