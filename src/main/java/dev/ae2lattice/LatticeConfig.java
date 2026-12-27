@@ -8,6 +8,7 @@ public final class LatticeConfig {
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.EnumValue<DefaultView> DEFAULT_VIEW;
     public static final ForgeConfigSpec.BooleanValue LAST_VIEW_TREE;
+    public static final ForgeConfigSpec.EnumValue<Theme> THEME;
     public static final ForgeConfigSpec.BooleanValue ANIMATIONS;
     public static final ForgeConfigSpec.BooleanValue CACHED_RENDERING;
     public static final ForgeConfigSpec.BooleanValue CELEBRATE;
@@ -26,6 +27,9 @@ public final class LatticeConfig {
                 .defineEnum("defaultView", DefaultView.REMEMBER);
         LAST_VIEW_TREE = c.comment("Last used view (managed automatically).")
                 .define("lastViewWasTree", true);
+        THEME = c.comment("Colours of the tree view: LIGHT = like AE2's own screens, DARK = dark greys, easier on the eyes at night.",
+                        "The sun/moon button at the top of the tree view switches this too.")
+                .defineEnum("theme", Theme.LIGHT);
         ANIMATIONS = c.comment("Show items travelling between steps.")
                 .define("animations", true);
         CACHED_RENDERING = c.comment("Keep the tree's icons, lines and text on the graphics card instead of drawing them anew every frame.",
@@ -63,6 +67,13 @@ public final class LatticeConfig {
         if (LAST_VIEW_TREE.get() != tree) {
             LAST_VIEW_TREE.set(tree);
             LAST_VIEW_TREE.save();
+        }
+    }
+
+    public static void setTheme(Theme theme) {
+        if (THEME.get() != theme) {
+            THEME.set(theme);
+            THEME.save();
         }
     }
 

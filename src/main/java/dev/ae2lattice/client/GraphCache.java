@@ -151,7 +151,7 @@ final class GraphCache {
         var identity = new org.joml.Matrix4f();
         for (int i = 0; i < c.live.length; i++) {
             TreeOverlay.linePieces(b, identity, TreeOverlay.edgePath(c.edges.get(i)), c.width,
-                    c.live[i] ? TreeOverlay.C_LINE_LIVE : TreeOverlay.C_LINE_DONE);
+                    c.live[i] ? TreeOverlay.theme.lineLive : TreeOverlay.theme.lineDone);
         }
     }
 

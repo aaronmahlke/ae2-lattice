@@ -116,6 +116,13 @@ public final class TreeModel {
         root = null;
     }
 
+    /** The theme changed: texts kept on cards and lines contain its formatting codes, so make them again. */
+    void forgetTexts() {
+        version++;
+        for (var n : nodes) n.name = null;
+        for (var e : edges) e.label = null;
+    }
+
     /** @return true if this is a new job (camera should re-fit) */
     boolean apply(SnapshotData d, long nowMs) {
         if (!d.hasJob) {
