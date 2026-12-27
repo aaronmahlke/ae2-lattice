@@ -148,7 +148,7 @@ final class GraphCache {
         var b = buffers.getBuffer(RenderType.gui());
         for (int i = 0; i < c.live.length; i++) {
             var p = TreeOverlay.edgePath(c.edges.get(i));
-            int col = c.live[i] ? TreeOverlay.C_LINE_LIVE : TreeOverlay.C_LINE_DONE;
+            int col = c.live[i] ? TreeOverlay.theme.lineLive : TreeOverlay.theme.lineDone;
             for (int j = 0; j < 3; j++) {
                 // same rectangles as TreeOverlay.line()
                 int ax = Math.min(p[j][0], p[j + 1][0]), bx = Math.max(p[j][0], p[j + 1][0]) + 1;
