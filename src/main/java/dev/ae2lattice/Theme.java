@@ -27,8 +27,8 @@ public enum Theme {
     // graph
     public final int graph = pick(0xFFDCDCDC, 0xFF191A1D);
     public final int dots = pick(0x18000000, 0x18FFFFFF);
-    public final int lineLive = pick(0xFF5A5A5A, 0xFFB0B4BA);
-    public final int lineDone = pick(0x66808080, 0x99A0A4AB);
+    public final int lineLive = pick(0xFF5A5A5A, 0xFF7C8087);
+    public final int lineDone = pick(0x66808080, 0x66808489);
     public final int lineLabel = pick(0xFF303030, 0xFFDDDFE2);
     public final int message = pick(0xFF555555, 0xFFB4B7BC);
     public final int messageError = pick(0xFF8B0000, 0xFFFF8A80);
