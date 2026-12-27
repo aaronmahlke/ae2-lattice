@@ -16,13 +16,16 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 
 import appeng.api.config.Actionable;
 import appeng.api.crafting.PatternDetailsHelper;
+import appeng.api.inventories.InternalInventory;
 import appeng.api.networking.GridHelper;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.IGridNodeListener;
 import appeng.api.networking.IManagedGridNode;
 import appeng.api.networking.crafting.CalculationStrategy;
 import appeng.api.networking.crafting.ICraftingPlan;
+import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.pathing.ChannelMode;
+import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
@@ -32,16 +35,22 @@ import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.block.crafting.PatternProviderBlock;
 import appeng.block.crafting.PushDirection;
+import appeng.blockentity.AEBaseBlockEntity;
 import appeng.blockentity.crafting.PatternProviderBlockEntity;
 import appeng.blockentity.networking.CableBusBlockEntity;
+import appeng.blockentity.storage.ChestBlockEntity;
+import appeng.blockentity.storage.DriveBlockEntity;
 import appeng.core.AEConfig;
 import appeng.core.definitions.AEBlocks;
+import appeng.core.definitions.AEItems;
+import appeng.helpers.patternprovider.PatternContainer;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.menu.MenuOpener;
 import appeng.menu.locator.MenuLocators;
 import appeng.menu.me.crafting.CraftingStatusMenu;
 import appeng.parts.AEBasePart;
 import dev.ae2lattice.Lattice;
+import dev.ae2lattice.server.MachineResolver;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -78,7 +87,14 @@ public final class StressRig {
     /** Bench marker hub=N: three steps per layer get N inputs each. */
     private static final int HUB = DevMode.intParam("hub", 0);
 
+    /** Bench marker slicing=1: the last few providers feed subnets, see {@link #buildSlice}. */
+    private static final boolean SLICING = DevMode.intParam("slicing", 0) != 0;
+
     private static Rig rig;
+
+    /** @param block the provider's block, null for a provider part on a cable */
+    private record Slice(String what, Block block, String providerName, String interfaceName, boolean furnace,
+            String expected) {}
 
     private record Pat(List<GenericStack> in, List<GenericStack> out) {}
 
@@ -103,6 +119,7 @@ public final class StressRig {
         Set<AEKey> leaves = new LinkedHashSet<>();
         final List<Machine> machines = new ArrayList<>();
         final List<BlockPos> providers = new ArrayList<>();
+        final Map<BlockPos, Slice> slices = new java.util.LinkedHashMap<>();
         BlockPos terminal;
         IManagedGridNode source;
         int stage;
@@ -240,7 +257,21 @@ public final class StressRig {
         Block gtMachine = gtBlock();
         BlockState providerState = AEBlocks.PATTERN_PROVIDER.block().defaultBlockState()
                 .setValue(PatternProviderBlock.PUSH_DIRECTION, PushDirection.DOWN);
+        var slices = SLICING ? slices() : List.<Slice>of();
         for (int p = 0; p < providers; p++) {
+            int slice = providers - 1 - p;
+            if (p > 0 && slice < slices.size()) {
+                var at = new BlockPos(ox + slice * 5, oy, oz - 2);
+                buildSlice(r, slices.get(slice), at);
+                var m = new Machine(at.below(), false);
+                r.machines.add(m);
+                r.providers.add(at);
+                r.slices.put(at, slices.get(slice));
+                if (sliceHost(r, at) instanceof PatternContainer host) {
+                    fillPatterns(host.getTerminalPatternInventory(), pats, p, m);
+                }
+                continue;
+            }
             var pos = new BlockPos(ox + p % width, oy, oz + p / width);
             var below = pos.below();
             int kind = rnd.nextInt(10);
@@ -252,16 +283,7 @@ public final class StressRig {
             r.machines.add(m);
             r.providers.add(pos);
             if (level.getBlockEntity(pos) instanceof PatternProviderBlockEntity pp) {
-                var inv = pp.getLogic().getPatternInv();
-                for (int s = 0; s < 9; s++) {
-                    int idx = p * 9 + s;
-                    if (idx >= pats.size()) break;
-                    var pat = pats.get(idx);
-                    var stack = PatternDetailsHelper.encodeProcessingPattern(
-                            pat.in().toArray(new GenericStack[0]), pat.out().toArray(new GenericStack[0]));
-                    inv.setItemDirect(s, stack);
-                    m.patterns.add(pat);
-                }
+                fillPatterns(pp.getLogic().getPatternInv(), pats, p, m);
                 pp.getLogic().updatePatterns();
             }
         }
@@ -290,6 +312,105 @@ public final class StressRig {
         r.wait = 40;
         status = "built " + r.steps + " patterns on " + providers + " providers; waiting for the grid";
         Lattice.LOG.info("Lattice stress rig: {}", status);
+    }
+
+    private static void fillPatterns(InternalInventory inv, List<Pat> pats, int provider, Machine m) {
+        for (int s = 0; s < 9; s++) {
+            int idx = provider * 9 + s;
+            if (idx >= pats.size()) break;
+            var pat = pats.get(idx);
+            var stack = PatternDetailsHelper.encodeProcessingPattern(
+                    pat.in().toArray(new GenericStack[0]), pat.out().toArray(new GenericStack[0]));
+            inv.setItemDirect(s, stack);
+            m.patterns.add(pat);
+        }
+    }
+
+    private static List<Slice> slices() {
+        var block = AEBlocks.PATTERN_PROVIDER.block();
+        var list = new ArrayList<Slice>();
+        list.add(new Slice("renamed provider", block, "Slicing", null, false, "Slicing"));
+        list.add(new Slice("renamed provider part", null, "Slicing (part)", null, false, "Slicing (part)"));
+        list.add(new Slice("renamed interface", block, null, "Slicing (interface)", false, "Slicing (interface)"));
+        list.add(new Slice("no names", block, null, null, false, "ME Interface, like in AE2's pattern access terminal"));
+        list.add(new Slice("real machine", block, "Not shown", null, true, "Furnace"));
+        for (var id : new String[] { "expatternprovider:ex_pattern_provider", "megacells:mega_pattern_provider",
+                "advanced_ae:adv_pattern_provider" }) {
+            var b = BuiltInRegistries.BLOCK.get(new ResourceLocation(id));
+            if (b == Blocks.AIR || !b.defaultBlockState().hasProperty(PatternProviderBlock.PUSH_DIRECTION)) continue;
+            list.add(new Slice(id, b, "Slicing " + id, null, false, "Slicing " + id));
+        }
+        return list;
+    }
+
+    /**
+     * A provider on the main network pushing down into the ME interface of its own small network: a drive or ME chest
+     * and storage buses which only face other cables (or one of them a furnace, then without any storage).
+     */
+    private static void buildSlice(Rig r, Slice s, BlockPos at) {
+        var level = r.level;
+        // the main network's cable, up to the rig's first provider
+        for (int x = r.origin.getX(); x <= at.getX(); x++) {
+            var c = new BlockPos(x, at.getY(), at.getZ() + 1);
+            if (level.getBlockState(c).isAir()) cableBus(r, c, "");
+        }
+        if (s.block() != null) {
+            level.setBlock(at, s.block().defaultBlockState()
+                    .setValue(PatternProviderBlock.PUSH_DIRECTION, PushDirection.DOWN), 3);
+            if (s.providerName() != null && level.getBlockEntity(at) instanceof AEBaseBlockEntity be) be.setName(s.providerName());
+        } else {
+            cableBus(r, at, ",down:{id:\"ae2:cable_pattern_provider\",customName:'{\"text\":\"" + s.providerName() + "\"}'}");
+        }
+        level.setBlock(at.below(), AEBlocks.INTERFACE.block().defaultBlockState(), 3);
+        if (s.interfaceName() != null && level.getBlockEntity(at.below()) instanceof AEBaseBlockEntity be) be.setName(s.interfaceName());
+
+        var hub = at.below(2);
+        var bus = ":{id:\"ae2:storage_bus\"}";
+        var energy = AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState();
+        cableBus(r, hub.east(), ",west:{id:\"ae2:cable_interface\"}");
+        cableBus(r, hub.north(), ",south:{id:\"ae2:cable_interface\"}");
+        if (s.furnace()) {
+            level.setBlock(hub.below(), Blocks.FURNACE.defaultBlockState(), 3);
+            level.setBlock(hub.west(), energy, 3);
+            cableBus(r, hub, ",east" + bus + ",north" + bus + ",down" + bus);
+            return;
+        }
+        cableBus(r, hub.west(), ",east:{id:\"ae2:cable_interface\"}");
+        var cell = AEItems.ITEM_CELL_256K.stack();
+        level.setBlock(hub.below(), (s.block() == null ? AEBlocks.CHEST.block() : AEBlocks.DRIVE.block()).defaultBlockState(), 3);
+        if (level.getBlockEntity(hub.below()) instanceof ChestBlockEntity chest) chest.setCell(cell);
+        if (level.getBlockEntity(hub.below()) instanceof DriveBlockEntity drive) drive.getInternalInventory().setItemDirect(0, cell);
+        level.setBlock(hub.below(2), energy, 3);
+        cableBus(r, hub, ",east" + bus + ",north" + bus + ",west" + bus);
+    }
+
+    private static void cableBus(Rig r, BlockPos p, String parts) {
+        command(r, "setblock " + p.getX() + " " + p.getY() + " " + p.getZ()
+                + " ae2:cable_bus{cable:{id:\"ae2:fluix_glass_cable\"}" + parts + "}");
+    }
+
+    private static Object sliceHost(Rig r, BlockPos at) {
+        var be = r.level.getBlockEntity(at);
+        return be instanceof CableBusBlockEntity cb ? cb.getPart(Direction.DOWN) : be;
+    }
+
+    /** What the tree will show for each of the slicing=1 providers. */
+    private static void logSlices(Rig r) {
+        r.slices.forEach((at, s) -> {
+            var node = sliceHost(r, at) instanceof IActionHost host ? host.getActionableNode() : null;
+            var provider = node == null ? null : node.getService(ICraftingProvider.class);
+            if (provider == null) {
+                Lattice.LOG.error("Lattice slicing: {} at {}: no provider there", s.what(), at.toShortString());
+                return;
+            }
+            var found = new StringBuilder();
+            for (var t : MachineResolver.resolve(provider)) {
+                found.append(" [").append(t.name().getString()).append(", icon ")
+                        .append(BuiltInRegistries.ITEM.getKey(t.icon().getItem())).append(", at ")
+                        .append(t.pos().toShortString()).append(']');
+            }
+            Lattice.LOG.info("Lattice slicing: {} at {} ->{} (expected: {})", s.what(), at.toShortString(), found, s.expected());
+        });
     }
 
     private static void addInput(List<GenericStack> list, AEKey key, long amount) {
@@ -434,6 +555,7 @@ public final class StressRig {
             return;
         }
         Lattice.LOG.info("Lattice stress rig: job submitted, {} patterns, {} bytes", plan.patternTimes().size(), plan.bytes());
+        logSlices(r);
         r.stage = 4;
         r.wait = 10;
         status = "job running";

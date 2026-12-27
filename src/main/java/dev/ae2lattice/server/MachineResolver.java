@@ -1,5 +1,6 @@
 package dev.ae2lattice.server;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -11,7 +12,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.jetbrains.annotations.Nullable;
 
 import appeng.api.networking.crafting.ICraftingProvider;
+import appeng.api.parts.IPart;
+import appeng.api.parts.IPartHost;
+import appeng.core.definitions.AEBlocks;
+import appeng.helpers.patternprovider.PatternContainer;
 import appeng.helpers.patternprovider.PatternProviderLogic;
+import appeng.helpers.patternprovider.PatternProviderLogicHost;
 import dev.ae2lattice.mixin.PatternProviderLogicAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -63,30 +69,37 @@ public final class MachineResolver {
     public static List<Target> resolve(ICraftingProvider provider) {
         var out = new ArrayList<Target>(2);
         try {
-            if (provider instanceof PatternProviderLogic ppl) {
-                var host = ((PatternProviderLogicAccessor) (Object) ppl).ae2lattice$getHost();
-                BlockEntity be = host.getBlockEntity();
-                if (be == null || be.getLevel() == null) return out;
+            Object host = hostOf(provider);
+            if (host != null) {
+                var ae2 = host instanceof PatternProviderLogicHost h ? h : null;
+                Object hostBe = ae2 != null ? ae2.getBlockEntity() : invoke(host, "getBlockEntity");
+                Object hostSides = ae2 != null ? ae2.getTargets() : invoke(host, "getTargets");
+                if (!(hostBe instanceof BlockEntity be) || be.getLevel() == null || !(hostSides instanceof Collection<?> sides)) return out;
                 Level level = be.getLevel();
                 BlockPos pos = be.getBlockPos();
-                for (Direction dir : host.getTargets()) {
+                var grid = ((PatternContainer) host).getGrid();
+                Component ifaceName = null;
+                for (Object o : sides) {
+                    if (!(o instanceof Direction dir)) continue;
                     BlockPos adj = pos.relative(dir);
                     if (!level.isLoaded(adj)) continue;
                     BlockEntity abe = level.getBlockEntity(adj);
                     if (abe == null) continue;
                     var side = dir.getOpposite();
                     // provider -> ME interface of a subnet -> storage bus(es) -> the real machine
-                    var viaSubnet = throughSubnet(level, abe, side, ppl.getGrid());
-                    if (!viaSubnet.isEmpty()) {
-                        out.addAll(viaSubnet);
-                        continue;
+                    var iface = interfaceAt(abe, side);
+                    if (iface != null) {
+                        var name = customName(iface); // e.g. renamed in an anvil: "Kanthal EBF"
+                        if (ifaceName == null) ifaceName = name;
+                        out.addAll(throughSubnet(level, iface, name, grid));
                     }
+                    if (NetworkBlocks.isNetworkBlock(abe)) continue; // cables, interfaces, ... aren't machines
                     boolean accepts = abe.getCapability(ForgeCapabilities.ITEM_HANDLER, side).isPresent()
                             || abe.getCapability(ForgeCapabilities.FLUID_HANDLER, side).isPresent();
                     if (!accepts) continue;
                     out.add(describe(level, followMultiblock(abe).orElse(adj)));
                 }
-                if (out.isEmpty()) out.add(describe(level, pos)); // fall back to the provider itself
+                if (out.isEmpty()) out.add(describeProvider(host, be, ifaceName)); // no machine: the provider itself
             } else {
                 // Non-AE2 providers, e.g. GregTech's ME Pattern Buffer (a multiblock part).
                 var lvl = invoke(provider, "getLevel");
@@ -102,42 +115,110 @@ public final class MachineResolver {
         return out;
     }
 
+    private static final Map<Class<?>, Optional<Field>> HOST_FIELDS = new ConcurrentHashMap<>();
+
+    /**
+     * The block entity or cable part a pattern provider belongs to; null for other kinds of providers. ExtendedAE,
+     * MEGA Cells etc. use AE2's own provider logic. AdvancedAE has a copy of it, which keeps its host in a field of
+     * the same name.
+     */
+    @Nullable
+    private static Object hostOf(ICraftingProvider provider) {
+        if (provider instanceof PatternProviderLogic ppl) return ((PatternProviderLogicAccessor) (Object) ppl).ae2lattice$getHost();
+        var field = HOST_FIELDS.computeIfAbsent(provider.getClass(), k -> {
+            for (Class<?> c = k; c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    var f = c.getDeclaredField("host");
+                    f.setAccessible(true);
+                    return Optional.of(f);
+                } catch (Throwable ignored) {
+                    // not in this class
+                }
+            }
+            return Optional.empty();
+        });
+        if (field.isEmpty()) return null;
+        try {
+            return field.get().get(provider) instanceof PatternContainer host ? host : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** The ME interface (block, or part on the side facing the provider) next to a provider, if there is one. */
+    @Nullable
+    private static Object interfaceAt(BlockEntity adjacent, Direction faceTowardProvider) {
+        Object candidate = adjacent;
+        if (adjacent instanceof IPartHost ph) candidate = ph.getPart(faceTowardProvider);
+        return candidate instanceof appeng.helpers.InterfaceLogicHost ? candidate : null;
+    }
+
+    /** Looking at more storage buses than this per provider isn't worth it. */
+    private static final int MAX_BUSES = 256;
+
     /**
      * Subnet setups: the provider feeds an ME interface on a separate network, whose storage buses face the actual
      * machine (e.g. an EBF's input bus + fluid hatch). Follow that, read-only, to the blocks those buses face.
+     * Buses facing more network (cables, interfaces, ...) or nothing don't lead to a machine and are left out.
      */
-    private static List<Target> throughSubnet(Level level, BlockEntity adjacent, Direction faceTowardProvider,
+    private static List<Target> throughSubnet(Level level, Object iface, @Nullable Component ifaceName,
             @Nullable appeng.api.networking.IGrid providerGrid) {
-        Object candidate = adjacent;
-        if (adjacent instanceof appeng.api.parts.IPartHost ph) {
-            var part = ph.getPart(faceTowardProvider);
-            if (part != null) candidate = part;
-        }
-        if (!(candidate instanceof appeng.helpers.InterfaceLogicHost)
-                || !(candidate instanceof appeng.api.networking.security.IActionHost ah)) return List.of();
+        if (!(iface instanceof appeng.api.networking.security.IActionHost ah)) return List.of();
         var node = ah.getActionableNode();
         var grid = node == null ? null : node.getGrid();
         if (grid == null || grid == providerGrid) return List.of(); // same network: not a subnet setup
-        Component ifaceName = customName(candidate); // e.g. renamed in an anvil: "Kanthal EBF"
         var res = new java.util.LinkedHashMap<BlockPos, Target>();
+        int looked = 0;
+        search:
         for (var cls : grid.getMachineClasses()) {
             if (!appeng.parts.storagebus.StorageBusPart.class.isAssignableFrom(cls)) continue;
             for (var n : grid.getMachineNodes(cls)) {
+                if (res.size() >= 8 || ++looked > MAX_BUSES) break search;
                 if (!(n.getOwner() instanceof appeng.parts.storagebus.StorageBusPart bus)) continue;
                 var busBe = bus.getBlockEntity();
                 if (busBe == null || bus.getSide() == null) continue;
                 BlockPos tpos = busBe.getBlockPos().relative(bus.getSide());
                 if (!level.isLoaded(tpos)) continue;
                 var tbe = level.getBlockEntity(tpos);
-                BlockPos fin = tbe != null ? followMultiblock(tbe).orElse(tpos) : tpos;
+                if (tbe == null || NetworkBlocks.isNetworkBlock(tbe)) continue;
+                BlockPos fin = followMultiblock(tbe).orElse(tpos);
                 res.computeIfAbsent(fin.immutable(), p -> {
                     var t = describe(level, p);
                     return ifaceName != null ? new Target(t.pos(), t.dim(), t.icon(), ifaceName) : t;
                 });
-                if (res.size() >= 8) break;
             }
         }
         return new ArrayList<>(res.values());
+    }
+
+    /**
+     * The provider itself, for when there's no machine to show. Its name: given by the player, then the ME
+     * interface's, then what AE2's pattern access terminal calls it, then the name of the block or part.
+     */
+    private static Target describeProvider(Object host, BlockEntity be, @Nullable Component ifaceName) {
+        var level = be.getLevel();
+        // a part's block is just "AE2 Cable and/or Bus"
+        var self = host instanceof IPart part ? partTarget(level, be.getBlockPos(), part) : describe(level, be.getBlockPos());
+        var custom = customName(host);
+        if (custom == null) custom = ifaceName;
+        if (custom != null) return new Target(self.pos(), self.dim(), self.icon(), custom);
+        try {
+            var group = ((PatternContainer) host).getTerminalGroup();
+            if (group != null && group.icon() != null && group.name() != null) {
+                var icon = group.icon().toStack();
+                if (!icon.isEmpty() && !AEBlocks.CABLE_BUS.isSameAs(icon)) {
+                    return new Target(self.pos(), self.dim(), icon, group.name());
+                }
+            }
+        } catch (Throwable ignored) {
+            // another mod's group: the provider's own name will do
+        }
+        return self;
+    }
+
+    private static Target partTarget(Level level, BlockPos pos, IPart part) {
+        var icon = new ItemStack(part.getPartItem());
+        return new Target(pos.immutable(), level.dimension(), icon, icon.getHoverName());
     }
 
     private static Target describe(Level level, BlockPos pos) {
