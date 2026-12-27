@@ -5,10 +5,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.menu.me.crafting.CraftingCPUMenu;
 import dev.ae2lattice.Lattice;
 import dev.ae2lattice.LatticeConfig;
+import dev.ae2lattice.advancedae.AdvancedAe;
 import dev.ae2lattice.mixin.CraftingCPUMenuAccessor;
 import dev.ae2lattice.net.LatticeNetwork;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,7 +40,8 @@ public final class ServerHooks {
             }
         }
 
-        WeakReference<CraftingCPUCluster> cpu = new WeakReference<>(null);
+        /** AE2's CraftingCPUCluster or AdvancedAE's AdvCraftingCPU. */
+        WeakReference<Object> cpu = new WeakReference<>(null);
         long jobUid;
         int structureVersion = -1;
         long eventSeq;
@@ -104,10 +105,13 @@ public final class ServerHooks {
             try {
                 var cpu = ((CraftingCPUMenuAccessor) (Object) menu).ae2lattice$getCpu();
                 long b0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
-                var data = SnapshotBuilder.build(cpu, entry.getValue());
+                // AE2's own field may still hold the CPU selected before the Quantum Computer, so ask that first
+                var quantum = AdvancedAe.selected(menu);
+                var data = quantum != null ? SnapshotBuilder.snapshot(quantum, entry.getValue())
+                        : SnapshotBuilder.build(cpu, entry.getValue());
                 if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
                 if (data != null) for (var part : changes(entry.getValue(), data)) LatticeNetwork.sendTo(player, part);
-                if (SnapshotBuilder.VERIFY) devSecondViewer(cpu);
+                if (SnapshotBuilder.VERIFY) devSecondViewer(quantum != null ? quantum : cpu != null ? new Ae2Cpu(cpu) : null);
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);
                 entry.setValue(new Subscription(player.getGameProfile().getName())); // start over with a complete one
@@ -134,11 +138,11 @@ public final class ServerHooks {
     private static Subscription devSecond;
 
     /** Someone else watching the same CPU: joins and leaves at random, gets updates at irregular times. */
-    private static void devSecondViewer(CraftingCPUCluster cpu) {
+    private static void devSecondViewer(@org.jetbrains.annotations.Nullable CpuView cpu) {
         var rnd = java.util.concurrent.ThreadLocalRandom.current();
         if (devSecond == null || rnd.nextInt(40) == 0) devSecond = new Subscription("second viewer");
         if (rnd.nextInt(3) != 0) return;
-        var data = SnapshotBuilder.build(cpu, devSecond);
+        var data = SnapshotBuilder.snapshot(cpu, devSecond);
         if (data != null) changes(devSecond, data);
     }
 

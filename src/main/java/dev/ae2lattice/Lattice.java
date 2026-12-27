@@ -48,5 +48,6 @@ public class Lattice {
             }
         }
         LOG.info("Lattice: {}/{} AE2 hooks applied", ok, hooked.length);
+        dev.ae2lattice.advancedae.AdvancedAe.init();
     }
 }
