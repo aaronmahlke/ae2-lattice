@@ -1,0 +1,19 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.ae2lattice.advancedae.mixin",
+  "plugin": "dev.ae2lattice.advancedae.AdvancedAeMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "ae2lattice.refmap.json",
+  "mixins": [
+    "AdvCraftingCPULogicAccessor",
+    "AdvCraftingCPULogicMixin",
+    "AdvCraftingCPUAccessor",
+    "AdvCraftingCPUClusterAccessor",
+    "AdvExecutingCraftingJobAccessor",
+    "AdvTaskProgressAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

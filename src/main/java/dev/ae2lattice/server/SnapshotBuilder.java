@@ -16,6 +16,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
+import dev.ae2lattice.advancedae.AdvancedAe;
 import dev.ae2lattice.dev.Perf;
 import dev.ae2lattice.net.SnapshotData;
 import dev.ae2lattice.net.SnapshotData.KeyState;
@@ -91,6 +92,7 @@ final class SnapshotBuilder {
         }
 
         var server = cpu.level() != null ? cpu.level().getServer() : null;
+        List<CpuView> quantumCpus = service == null ? List.of() : AdvancedAe.cpus(service);
         // Same numbers as cpu.pendingOutputs(k), but that walks every task for every key (steps x keys).
         // Adding them up while going through the steps keeps huge jobs cheap (every task is a tracked step, see above).
         long[] pending = new long[jt.keys.size()];
@@ -119,7 +121,7 @@ final class SnapshotBuilder {
             Perf.lap("scan");
             // Which CPU does AE2 hand this item's outputs to next? (its own order: first CPU still waiting for it)
             var servedBy = primary == null || inMachines <= 0 ? null
-                    : firstWaitingCpu(service, primary.what());
+                    : firstWaitingCpu(service, quantumCpus, primary.what());
             boolean otherCpuFirst = servedBy != null && servedBy != cpu.cpu();
 
             Perf.lap("firstCpu");
@@ -204,12 +206,18 @@ final class SnapshotBuilder {
         dev.ae2lattice.Lattice.LOG.info("Lattice verify: pending outputs {} checked, {} mismatched", verified, mismatched);
     }
 
-    /** Mirrors AE2's CraftingService.insertIntoCpus: returned items go to the first CPU (in its set order) waiting. */
+    /**
+     * Mirrors AE2's CraftingService.insertIntoCpus: returned items go to the first CPU (in its set order) waiting.
+     * AdvancedAE replaces that method with one that goes through its own CPUs after all of AE2's.
+     */
     @Nullable
-    private static ICraftingCPU firstWaitingCpu(@Nullable CraftingService cs, AEKey key) {
+    private static ICraftingCPU firstWaitingCpu(@Nullable CraftingService cs, List<CpuView> quantumCpus, AEKey key) {
         if (cs == null) return null;
         for (var c : ((dev.ae2lattice.mixin.CraftingServiceAccessor) (Object) cs).ae2lattice$getCpus()) {
             if (c.craftingLogic.getWaitingFor(key) > 0) return c;
+        }
+        for (int i = 0; i < quantumCpus.size(); i++) {
+            if (quantumCpus.get(i).waitingFor(key) > 0) return quantumCpus.get(i).cpu();
         }
         return null;
     }

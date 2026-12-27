@@ -8,6 +8,7 @@ import java.util.UUID;
 import appeng.menu.me.crafting.CraftingCPUMenu;
 import dev.ae2lattice.Lattice;
 import dev.ae2lattice.LatticeConfig;
+import dev.ae2lattice.advancedae.AdvancedAe;
 import dev.ae2lattice.mixin.CraftingCPUMenuAccessor;
 import dev.ae2lattice.net.LatticeNetwork;
 import net.minecraft.server.level.ServerPlayer;
@@ -104,10 +105,13 @@ public final class ServerHooks {
             try {
                 var cpu = ((CraftingCPUMenuAccessor) (Object) menu).ae2lattice$getCpu();
                 long b0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
-                var data = SnapshotBuilder.build(cpu, entry.getValue());
+                // AE2's own field may still hold the CPU selected before the Quantum Computer, so ask that first
+                var quantum = AdvancedAe.selected(menu);
+                var data = quantum != null ? SnapshotBuilder.snapshot(quantum, entry.getValue())
+                        : SnapshotBuilder.build(cpu, entry.getValue());
                 if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
                 if (data != null) for (var part : changes(entry.getValue(), data)) LatticeNetwork.sendTo(player, part);
-                if (SnapshotBuilder.VERIFY) devSecondViewer(cpu != null ? new Ae2Cpu(cpu) : null);
+                if (SnapshotBuilder.VERIFY) devSecondViewer(quantum != null ? quantum : cpu != null ? new Ae2Cpu(cpu) : null);
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);
                 entry.setValue(new Subscription(player.getGameProfile().getName())); // start over with a complete one
