@@ -104,6 +104,8 @@ public final class JobTrack {
             var queue = waiting.computeIfAbsent(key, k -> new ArrayDeque<>());
             oldest(queue, key); // drops finished entries, so queues can't grow forever
             queue.addLast(f);
+            // finished ones can sit behind a push that never returns: sweep at 8192, 16384, ...
+            if (queue.size() >= 8192 && Integer.bitCount(queue.size()) == 1) queue.removeIf(x -> x.dropped || x.done());
         }
         pt.pushedTo(MachineResolver.resolveCached(provider, now), provider);
         addEvent(new Event(pt.id, true, null, 1), now);

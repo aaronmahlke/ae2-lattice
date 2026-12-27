@@ -67,7 +67,7 @@ final class ChaosBench {
         run("", 1, () -> {
             var mc = Minecraft.getInstance();
             var m = ClientState.MODEL;
-            String problem = GraphCache.broken ? "the graphics cache gave up"
+            String problem = GraphCache.broken == GraphCache.DEV_BREAK.isEmpty() && GraphCache.broken ? "the graphics cache gave up"
                     : ServerHooks.devCompare(mc.player.getUUID(), m.hasJob, m.jobUid, m.patterns.size(), m.states, m.keys);
             report("client = server after " + after + " (" + m.states.size() + " steps)", problem);
             ServerHooks.devPause = false;

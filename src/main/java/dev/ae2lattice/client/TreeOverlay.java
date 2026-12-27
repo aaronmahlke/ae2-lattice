@@ -78,6 +78,7 @@ public final class TreeOverlay {
 
     private static final class Flyer {
         final AEKey key;
+        final ItemStack icon; // empty for fluids etc.
         final Edge edge;
         final long start;
         final long dur;
@@ -86,6 +87,7 @@ public final class TreeOverlay {
 
         Flyer(AEKey key, @Nullable Edge edge, @Nullable Node node, long start, long dur, boolean pop) {
             this.key = key;
+            this.icon = key instanceof AEItemKey ik ? ik.toStack() : ItemStack.EMPTY;
             this.edge = edge;
             this.node = node;
             this.start = start;
@@ -362,12 +364,18 @@ public final class TreeOverlay {
         return "✖ Last job cancelled: " + fmt(key, done) + " / " + fmt(key, f.output().amount()) + " " + name;
     }
 
+    /** The first packets of a job are still coming in. */
+    private static boolean opening;
+
     static void onSnapshot(SnapshotData d, boolean newJob) {
         if (!d.hasJob && d.finished != null && treeMode) maybeCelebrate(d.finished);
         if (newJob) {
             needFit = true;
             flyers.clear();
         }
+        if (newJob) opening = true;
+        else if (opening && d.moreStructure) needFit = true;
+        else opening = false;
         var model = ClientState.MODEL;
         if (model.layoutChanged && needFit) model.layoutChanged = false;
         if (!LatticeConfig.ANIMATIONS.get() || !treeMode) return;
@@ -589,16 +597,14 @@ public final class TreeOverlay {
             try {
                 cache.prepare(model, font, detail, vx0, vy0, vx1, vy1);
             } catch (Throwable t) {
-                dev.ae2lattice.Lattice.LOG.warn("Lattice: can't cache the tree's graphics, drawing it the slower way", t);
-                GraphCache.broken = true;
+                cacheFailed(t);
                 cached = false;
-                cache.clear();
             }
         }
 
         // lines
         if (cached) {
-            cache.drawLines(g, model, vx0, vy0, vx1, vy1);
+            fromCache(() -> cache.drawLines(g));
         } else {
             for (var e : model.edges) {
                 if (hidden(e, vx0, vy0, vx1, vy1)) continue;
@@ -631,20 +637,23 @@ public final class TreeOverlay {
         float shake = Math.round(Math.sin(now / 35.0)), hum = (float) Math.sin(now / 70.0) * 0.5f;
         for (var n : visible) {
             int x = nodeX(n, now), y = Math.round(n.y);
-            if (!(n.key instanceof AEItemKey ik)) AEKeyRendering.drawInGui(mc, g, x + 4, y + 7, n.key);
-            else if (!cached) icons.add(ik.getReadOnlyStack(), x + 4, y + 7, 0, 1);
+            if (!(n.key instanceof AEItemKey)) AEKeyRendering.drawInGui(mc, g, x + 4, y + 7, n.key);
+            else if (!cached) icons.add(n.icon, x + 4, y + 7, 0, 1);
             if (n.chip != null && !cached) {
                 boolean humming = n.chipHere && n.chip.state() == MachineState.WORKING;
                 icons.add(n.chip.icon(), x + 7, y + TreeModel.NODE_H + 2 + (humming ? hum : 0), 0, 0.625f);
             }
         }
-        if (cached) cache.drawIcons(g, icons, shake, hum);
-        else icons.draw(g);
+        if (cached) {
+            cache.addLiveIcons(icons, shake, hum);
+            fromCache(() -> cache.drawIcons(g, shake, hum));
+        }
+        icons.draw(g);
         dev.ae2lattice.dev.Perf.frameLap("icons");
 
         // text
         if (cached) {
-            cache.drawText(g, shake);
+            fromCache(() -> cache.drawText(g, shake));
         } else {
             for (var n : visible) {
                 pose.pushPose();
@@ -655,7 +664,7 @@ public final class TreeOverlay {
         }
         pose.popPose();
         if (cached) {
-            cache.drawLabels(g);
+            fromCache(() -> cache.drawLabels(g));
         } else if ((detail & DETAIL_LABELS) != 0) {
             for (var e : model.edges) {
                 if (!hidden(e, vx0, vy0, vx1, vy1)) edgeLabelText(pose, g.bufferSource(), font, model, e);
@@ -668,6 +677,29 @@ public final class TreeOverlay {
         dev.ae2lattice.dev.Perf.frameLap("flyers");
         pose.popPose();
         return tooltip;
+    }
+
+    private static void cacheFailed(Throwable t) {
+        dev.ae2lattice.Lattice.LOG.warn("Lattice: can't cache the tree's graphics, drawing it the slower way", t);
+        GraphCache.broken = true;
+        cache.clear();
+    }
+
+    /** If this fails, that part is missing for one frame; from the next one on everything is drawn live. */
+    private static void fromCache(Runnable draw) {
+        if (GraphCache.broken) return;
+        try {
+            draw.run();
+        } catch (Throwable t) {
+            cacheFailed(t);
+            com.mojang.blaze3d.vertex.VertexBuffer.unbind();
+            com.mojang.blaze3d.platform.Lighting.setupFor3DItems();
+            RenderSystem.disableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.enableCull();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+        }
     }
 
     private static boolean hidden(Edge e, float vx0, float vy0, float vx1, float vy1) {
@@ -1148,8 +1180,8 @@ public final class TreeOverlay {
                 scale = 0.7f;
             }
             if (px < vx0 - 8 || px > vx1 + 8 || py < vy0 - 8 || py > vy1 + 8) continue;
-            if (f.key instanceof AEItemKey ik) {
-                icons.add(ik.getReadOnlyStack(), px - 8 * scale, py - 8 * scale, 60, scale);
+            if (f.key instanceof AEItemKey) {
+                icons.add(f.icon, px - 8 * scale, py - 8 * scale, 60, scale);
                 continue;
             }
             pose.pushPose();

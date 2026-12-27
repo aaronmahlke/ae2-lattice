@@ -34,6 +34,8 @@ final class GraphCache {
     /** Set if anything goes wrong while caching (e.g. an incompatible renderer mod): back to drawing everything live. */
     static boolean broken;
 
+    static final String DEV_BREAK = dev.ae2lattice.dev.DevMode.ENABLED ? dev.ae2lattice.dev.DevMode.param("breakcache", "") : "";
+
     /** An icon that can't be cached (animated texture, enchanted, special renderer, durability bar, ...). */
     private record LiveIcon(ItemStack stack, float x, float y, float scale, int motion) {}
 
@@ -69,6 +71,7 @@ final class GraphCache {
     private final List<Tile> tiles = new ArrayList<>();
     private final List<EdgeChunk> chunks = new ArrayList<>();
     private final List<Tile> shown = new ArrayList<>();
+    private final List<EdgeChunk> shownLines = new ArrayList<>();
     private long layout = -1;
     /** Models whose look never changes by itself. Cleared with the cache when resources reload. */
     private final Map<Object, Boolean> cacheable = new IdentityHashMap<>();
@@ -79,6 +82,7 @@ final class GraphCache {
         tiles.clear();
         chunks.clear();
         shown.clear();
+        shownLines.clear();
         cacheable.clear();
         layout = -1;
     }
@@ -116,10 +120,11 @@ final class GraphCache {
     // ---------------------------------------------------------------------------------------------
     // lines
 
-    void drawLines(GuiGraphics g, TreeModel model, float vx0, float vy0, float vx1, float vy1) {
-        g.flush();
+    private void prepareLines(TreeModel model, float vx0, float vy0, float vx1, float vy1) {
+        shownLines.clear();
         for (var c : chunks) {
             if (c.x1 < vx0 || c.x0 > vx1 || c.y1 < vy0 || c.y0 > vy1) continue;
+            shownLines.add(c);
             if (c.checkedVersion != model.version) {
                 c.checkedVersion = model.version;
                 boolean changed = c.live == null;
@@ -131,8 +136,12 @@ final class GraphCache {
                 }
                 if (changed) c.lines.rebuild(false, buffers -> bakeLines(c, buffers));
             }
-            c.lines.draw(g, 0, 0);
         }
+    }
+
+    void drawLines(GuiGraphics g) {
+        g.flush();
+        for (var c : shownLines) c.lines.draw(g, 0, 0);
     }
 
     private static void bakeLines(EdgeChunk c, MultiBufferSource buffers) {
@@ -158,6 +167,8 @@ final class GraphCache {
     /** Finds the tiles in view and rebuilds what changed in them. Call before the draw methods below. */
     void prepare(TreeModel model, Font font, int detail, float vx0, float vy0, float vx1, float vy1) {
         if (layout != model.layoutId) newLayout(model);
+        prepareLines(model, vx0, vy0, vx1, vy1);
+        if (DEV_BREAK.equals("prepare")) throw new IllegalStateException("broken on purpose");
         shown.clear();
         for (var t : tiles) {
             if (t.x1 < vx0 || t.x0 > vx1 || t.y1 < vy0 || t.y0 > vy1) continue;
@@ -219,7 +230,7 @@ final class GraphCache {
         for (var n : t.nodes) {
             int x = Math.round(n.x), y = Math.round(n.y);
             int motion = n.status == Status.STALLED ? SHAKING : STILL;
-            if (n.key instanceof AEItemKey ik) sortIcon(t, cached, new LiveIcon(ik.getReadOnlyStack(), x + 4, y + 7, 1, motion));
+            if (n.key instanceof AEItemKey) sortIcon(t, cached, new LiveIcon(n.icon, x + 4, y + 7, 1, motion));
             if (n.chip != null) {
                 sortIcon(t, cached, new LiveIcon(n.chip.icon(), x + 7, y + TreeModel.NODE_H + 2, 0.625f,
                         motion == SHAKING ? SHAKING : humming(n) ? HUMMING : STILL));
@@ -268,21 +279,25 @@ final class GraphCache {
         });
     }
 
-    void drawIcons(GuiGraphics g, ItemBatch batch, float shake, float hum) {
+    /** Icons that can't be cached. */
+    void addLiveIcons(ItemBatch batch, float shake, float hum) {
+        for (var t : shown) for (var i : t.live) {
+            batch.add(i.stack, i.x + (i.motion == SHAKING ? shake : 0), i.y + (i.motion == HUMMING ? hum : 0), 0, i.scale);
+        }
+    }
+
+    void drawIcons(GuiGraphics g, float shake, float hum) {
         g.flush();
         for (int light = 0; light < 2; light++) {
             if (light == 0) Lighting.setupForFlatItems();
             else Lighting.setupFor3DItems();
             for (var t : shown) {
                 t.icons[STILL][light].draw(g, 0, 0);
+                if (DEV_BREAK.equals("draw")) throw new IllegalStateException("broken on purpose");
                 t.icons[SHAKING][light].draw(g, shake, 0);
                 t.icons[HUMMING][light].draw(g, 0, hum);
             }
         }
-        for (var t : shown) for (var i : t.live) {
-            batch.add(i.stack, i.x + (i.motion == SHAKING ? shake : 0), i.y + (i.motion == HUMMING ? hum : 0), 0, i.scale);
-        }
-        batch.draw(g);
     }
 
     void drawText(GuiGraphics g, float shake) {

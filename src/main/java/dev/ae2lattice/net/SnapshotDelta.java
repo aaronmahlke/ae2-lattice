@@ -101,7 +101,8 @@ public final class SnapshotDelta {
     /** Cuts a snapshot that may be too big for one packet into several; applying them in order gives the same result. */
     public static List<SnapshotData> split(SnapshotData d) {
         int patterns = d.structure == null ? 0 : d.structure.size();
-        if (!d.hasJob || patterns + d.states.size() + d.keys.size() < 1000) return List.of(d);
+        // a step can take several KB (8 machines with full inventories), so only really small updates skip the measuring
+        if (!d.hasJob || patterns + d.states.size() + d.keys.size() < 64) return List.of(d);
         var out = new ArrayList<SnapshotData>();
         var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer(MAX_BYTES + (64 << 10)));
         try {

@@ -40,6 +40,8 @@ public final class TreeModel {
         @Nullable
         PatternState state;
         String name, line1, line2, chipName, chipStatus;
+        /** the item to draw; empty for fluids etc. */
+        final net.minecraft.world.item.ItemStack icon;
         @Nullable
         SnapshotData.MachineInfo chip;
         boolean chipJam, chipHere;
@@ -48,6 +50,7 @@ public final class TreeModel {
         Node(AEKey key, int patternId) {
             this.key = key;
             this.patternId = patternId;
+            this.icon = key instanceof appeng.api.stacks.AEItemKey ik ? ik.toStack() : net.minecraft.world.item.ItemStack.EMPTY;
         }
 
         public boolean isLeaf() {

@@ -40,15 +40,18 @@ public final class MachineResolver {
         if (r == null || now - r.tick > 100) {
             var targets = resolve(provider);
             // same result as before: keep the same list, so steps know nothing changed
-            RESOLVED.put(provider, r = new Resolved(r != null && samePlaces(r.targets, targets) ? r.targets : targets, now));
+            RESOLVED.put(provider, r = new Resolved(r != null && sameMachines(r.targets, targets) ? r.targets : targets, now));
         }
         return r.targets;
     }
 
-    private static boolean samePlaces(List<Target> a, List<Target> b) {
+    private static boolean sameMachines(List<Target> a, List<Target> b) {
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); i++) {
-            if (!a.get(i).pos().equals(b.get(i).pos()) || a.get(i).dim() != b.get(i).dim()) return false;
+            var x = a.get(i);
+            var y = b.get(i);
+            if (!x.pos().equals(y.pos()) || x.dim() != y.dim() || !x.name().equals(y.name())
+                    || !ItemStack.matches(x.icon(), y.icon())) return false;
         }
         return true;
     }
