@@ -8,6 +8,7 @@ import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
 
+import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import net.minecraft.world.item.ItemStack;
@@ -16,9 +17,6 @@ import appeng.api.stacks.KeyCounter;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
 import dev.ae2lattice.dev.Perf;
-import dev.ae2lattice.mixin.CraftingCpuLogicAccessor;
-import dev.ae2lattice.mixin.ExecutingCraftingJobAccessor;
-import dev.ae2lattice.mixin.TaskProgressAccessor;
 import dev.ae2lattice.net.SnapshotData;
 import dev.ae2lattice.net.SnapshotData.KeyState;
 import dev.ae2lattice.net.SnapshotData.MachineInfo;
@@ -30,10 +28,15 @@ final class SnapshotBuilder {
 
     @Nullable
     static SnapshotData build(@Nullable CraftingCPUCluster cpu, ServerHooks.Subscription sub) {
+        return snapshot(cpu == null ? null : new Ae2Cpu(cpu), sub);
+    }
+
+    @Nullable
+    static SnapshotData snapshot(@Nullable CpuView cpu, ServerHooks.Subscription sub) {
         long now = ServerHooks.tick();
-        var job = cpu == null ? null : ((CraftingCpuLogicAccessor) (Object) cpu.craftingLogic).ae2lattice$getJob();
+        var job = cpu == null ? null : cpu.job();
         if (cpu == null || job == null) {
-            sub.cpu = new WeakReference<>(cpu);
+            sub.cpu = new WeakReference<>(cpu == null ? null : cpu.cpu());
             sub.jobUid = 0;
             sub.structureVersion = -1;
             // "no job" only needs to be repeated occasionally
@@ -52,30 +55,28 @@ final class SnapshotBuilder {
         }
         sub.lastEmptySentTick = Long.MIN_VALUE / 2;
 
-        var logic = cpu.craftingLogic;
-        var ja = (ExecutingCraftingJobAccessor) (Object) job;
-        var jt = LatticeTracker.get(cpu);
+        var jt = LatticeTracker.get(cpu.cpu(), job);
         if (jt == null) return null;
 
         Perf.lapStart();
-        var tasks = ja.ae2lattice$getTasks();
+        var tasks = cpu.tasks();
         for (var d : tasks.keySet()) jt.track(d);
         Perf.lap("track");
-        recoverUnseenSteps(cpu, jt);
+        var service = cpu.grid() != null && cpu.grid().getCraftingService() instanceof CraftingService cs ? cs : null;
+        recoverUnseenSteps(cpu, service, jt);
         Perf.lap("recover");
 
         var d = new SnapshotData();
         d.hasJob = true;
         d.jobUid = jt.uid;
         d.structureVersion = jt.structureVersion;
-        d.finalOutput = ja.ae2lattice$getFinalOutput();
-        d.remainingAmount = ja.ae2lattice$getRemainingAmount();
-        var tt = logic.getElapsedTimeTracker();
-        d.elapsedNanos = tt.getElapsedTime();
-        d.startItems = tt.getStartItemCount();
-        d.remainingItems = tt.getRemainingItemCount();
+        d.finalOutput = cpu.finalOutput();
+        d.remainingAmount = cpu.remainingAmount();
+        d.elapsedNanos = cpu.elapsedNanos();
+        d.startItems = cpu.startItems();
+        d.remainingItems = cpu.remainingItems();
 
-        boolean newView = sub.cpu.get() != cpu || sub.jobUid != jt.uid;
+        boolean newView = sub.cpu.get() != cpu.cpu() || sub.jobUid != jt.uid;
         if (newView || sub.structureVersion != jt.structureVersion) {
             var structure = new ArrayList<PatternInfo>(jt.patterns.size());
             for (var pt : jt.patterns.values()) structure.add(describe(pt));
@@ -84,19 +85,19 @@ final class SnapshotBuilder {
         }
         d.newView = newView;
         if (newView) {
-            sub.cpu = new WeakReference<>(cpu);
+            sub.cpu = new WeakReference<>(cpu.cpu());
             sub.jobUid = jt.uid;
             sub.eventSeq = jt.lastSeq(); // don't replay history on open
         }
 
-        var server = cpu.getLevel() != null ? cpu.getLevel().getServer() : null;
-        // Same numbers as logic.getPendingOutputs(k), but that walks every task for every key (steps x keys).
+        var server = cpu.level() != null ? cpu.level().getServer() : null;
+        // Same numbers as cpu.pendingOutputs(k), but that walks every task for every key (steps x keys).
         // Adding them up while going through the steps keeps huge jobs cheap (every task is a tracked step, see above).
         long[] pending = new long[jt.keys.size()];
         Perf.lap("structure");
         for (var pt : jt.patterns.values()) {
             var tp = tasks.get(pt.details);
-            long remainingRuns = tp == null ? 0 : ((TaskProgressAccessor) tp).ae2lattice$getValue();
+            long remainingRuns = tp == null ? 0 : cpu.runs(tp);
 
             if (remainingRuns != 0) {
                 for (int i = 0; i < pt.outputKeys.length; i++) pending[pt.outputKeys[i]] += pt.outputAmounts[i] * remainingRuns;
@@ -104,7 +105,7 @@ final class SnapshotBuilder {
 
             // AE2's own bookkeeping: how much of this step's output is currently out in machines.
             var primary = pt.details.getPrimaryOutput();
-            long inMachines = primary == null ? 0 : logic.getWaitingFor(primary.what());
+            long inMachines = primary == null ? 0 : cpu.waitingFor(primary.what());
             if (inMachines <= 0) {
                 pt.dropInflight(); // nothing can be in flight; drop stale attribution data
                 pt.lastOutputTick = now; // the "no output since" clock only runs while something is out
@@ -112,13 +113,14 @@ final class SnapshotBuilder {
 
             if ((pt.machines.isEmpty() && now - pt.lastScanTick > 100) || now - pt.lastScanTick > 1200) {
                 pt.lastScanTick = now;
-                scanProviders(cpu, pt);
+                scanProviders(service, pt);
             }
 
             Perf.lap("scan");
             // Which CPU does AE2 hand this item's outputs to next? (its own order: first CPU still waiting for it)
-            var servedBy = primary == null || inMachines <= 0 ? null : firstWaitingCpu(cpu, primary.what());
-            boolean otherCpuFirst = servedBy != null && servedBy != cpu;
+            var servedBy = primary == null || inMachines <= 0 ? null
+                    : firstWaitingCpu(service, primary.what());
+            boolean otherCpuFirst = servedBy != null && servedBy != cpu.cpu();
 
             Perf.lap("firstCpu");
             // Ask each machine about itself. Nothing here is estimated.
@@ -164,23 +166,23 @@ final class SnapshotBuilder {
         if (now - jt.otherKeysTick >= 20) {
             jt.otherKeysTick = now;
             var all = new KeyCounter();
-            logic.getAllItems(all);
+            cpu.allItems(all);
             Set<AEKey> other = new LinkedHashSet<>();
             for (var e : all) if (!jt.hasKey(e.getKey())) other.add(e.getKey());
             jt.otherKeys = other;
         }
         Set<AEKey> extra = new LinkedHashSet<>(jt.otherKeys);
-        for (var e : logic.getInventory().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
-        for (var e : ja.ae2lattice$getWaitingFor().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        for (var e : cpu.inventory().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        for (var e : cpu.waitingList().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
         if (d.finalOutput != null && !jt.hasKey(d.finalOutput.what())) extra.add(d.finalOutput.what());
         Perf.lap("items");
         for (int i = 0; i < pending.length; i++) {
             var k = jt.keys.get(i);
-            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending[i]));
+            d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), pending[i]));
         }
-        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), 0));
+        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, cpu.stored(k), cpu.waitingFor(k), 0));
         Perf.lap("amounts");
-        if (VERIFY) verifyPending(logic, d);
+        if (VERIFY) verifyPending(cpu, d);
 
         d.events = jt.eventsSince(sub.eventSeq);
         sub.eventSeq = jt.lastSeq();
@@ -194,26 +196,25 @@ final class SnapshotBuilder {
             && dev.ae2lattice.dev.DevMode.intParam("verify", 0) != 0;
     private static long verified, mismatched;
 
-    private static void verifyPending(appeng.crafting.execution.CraftingCpuLogic logic, SnapshotData d) {
+    private static void verifyPending(CpuView cpu, SnapshotData d) {
         for (var k : d.keys) {
             verified++;
-            if (k.pending() != logic.getPendingOutputs(k.key())) mismatched++;
+            if (k.pending() != cpu.pendingOutputs(k.key())) mismatched++;
         }
         dev.ae2lattice.Lattice.LOG.info("Lattice verify: pending outputs {} checked, {} mismatched", verified, mismatched);
     }
 
     /** Mirrors AE2's CraftingService.insertIntoCpus: returned items go to the first CPU (in its set order) waiting. */
-    @org.jetbrains.annotations.Nullable
-    private static CraftingCPUCluster firstWaitingCpu(CraftingCPUCluster self, AEKey key) {
-        var grid = self.getGrid();
-        if (grid == null || !(grid.getCraftingService() instanceof CraftingService cs)) return null;
+    @Nullable
+    private static ICraftingCPU firstWaitingCpu(@Nullable CraftingService cs, AEKey key) {
+        if (cs == null) return null;
         for (var c : ((dev.ae2lattice.mixin.CraftingServiceAccessor) (Object) cs).ae2lattice$getCpus()) {
             if (c.craftingLogic.getWaitingFor(key) > 0) return c;
         }
         return null;
     }
 
-    private static net.minecraft.network.chat.Component cpuName(CraftingCPUCluster c) {
+    private static net.minecraft.network.chat.Component cpuName(ICraftingCPU c) {
         var n = c.getName();
         return n != null ? n : net.minecraft.network.chat.Component.literal("another CPU");
     }
@@ -261,12 +262,11 @@ final class SnapshotBuilder {
      * AE2's task list and were never seen being pushed. But if AE2 is still waiting for their output, they're
      * clearly part of this job - ask AE2 which pattern makes that item.
      */
-    private static void recoverUnseenSteps(CraftingCPUCluster cpu, JobTrack jt) {
+    private static void recoverUnseenSteps(CpuView cpu, @Nullable CraftingService cs, JobTrack jt) {
+        if (cs == null) return;
         var waiting = new java.util.HashSet<AEKey>();
-        cpu.craftingLogic.getAllWaitingFor(waiting);
+        cpu.allWaitingFor(waiting);
         if (waiting.isEmpty()) return;
-        var grid = cpu.getGrid();
-        if (grid == null || !(grid.getCraftingService() instanceof CraftingService cs)) return;
         for (var key : waiting) {
             if (jt.producers.containsKey(key)) continue;
             for (var pattern : cs.getCraftingFor(key)) {
@@ -277,9 +277,8 @@ final class SnapshotBuilder {
     }
 
     /** Before a pattern has ever been pushed we can still show where it *would* go. */
-    private static void scanProviders(CraftingCPUCluster cpu, PatternTrack pt) {
-        var grid = cpu.getGrid();
-        if (grid == null || !(grid.getCraftingService() instanceof CraftingService cs)) return;
+    private static void scanProviders(@Nullable CraftingService cs, PatternTrack pt) {
+        if (cs == null) return;
         int n = 0;
         for (var provider : cs.getProviders(pt.details)) {
             for (var t : MachineResolver.resolve(provider)) pt.addMachine(t, provider, false);

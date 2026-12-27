@@ -11,12 +11,12 @@ import java.util.concurrent.ThreadLocalRandom;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.stacks.AEKey;
-import appeng.crafting.execution.ExecutingCraftingJob;
 import dev.ae2lattice.net.SnapshotData.Event;
 
 /** Lattice's record of one running job on one CPU. */
 public final class JobTrack {
-    final WeakReference<ExecutingCraftingJob> job;
+    /** AE2's ExecutingCraftingJob, or AdvancedAE's copy of it. */
+    final WeakReference<Object> job;
     public final long uid = ThreadLocalRandom.current().nextLong();
     final Map<IPatternDetails, PatternTrack> patterns = new LinkedHashMap<>();
     private int nextId;
@@ -27,7 +27,7 @@ public final class JobTrack {
     private final ArrayDeque<SeqEvent> events = new ArrayDeque<>();
     private long lastSeq;
 
-    JobTrack(ExecutingCraftingJob job) {
+    JobTrack(Object job) {
         this.job = new WeakReference<>(job);
     }
 
