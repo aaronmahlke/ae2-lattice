@@ -1258,7 +1258,7 @@ public final class TreeOverlay {
             pose.pushPose();
             pose.translate(x + 3, y + 3, 0);
             pose.scale(0.8f, 0.8f, 1);
-            g.drawString(font, name, 0, 0, AE_TEXT, false);
+            g.drawString(font, fitted(font, name, (int) ((67 - 6) / 0.8f)), 0, 0, AE_TEXT, false);
             pose.popPose();
 
             // info bar at 60% scale, like AE2
@@ -1283,7 +1283,7 @@ public final class TreeOverlay {
                 if (cpu.coProcessors() > 0) {
                     g.blit(AE_STATES, ix, 0, 64, 16, 16, 16, 256, 256);       // co-processor icon
                     ix += 16;
-                    g.drawString(font, String.valueOf(cpu.coProcessors()), ix, 4, AE_TEXT, false);
+                    g.drawString(font, compact(cpu.coProcessors()), ix, 4, AE_TEXT, false);
                 }
             }
             pose.popPose();
@@ -1306,9 +1306,28 @@ public final class TreeOverlay {
     }
 
     private static String formatStorage(long bytes) {
+        if (bytes >= 1_000_000_000) return compact(bytes); // some mods' CPUs report absurdly large numbers
         if (bytes >= 1_000_000) return String.format("%.2fM", bytes / 1_000_000.0);
         if (bytes >= 1_000) return String.format("%.2fK", bytes / 1_000.0);
         return String.valueOf(bytes);
+    }
+
+    /** Small numbers as they are, big ones shortened: 64, 9999, 12.5K, 2.15G, 9.22E */
+    private static String compact(long n) {
+        if (n < 10_000) return String.valueOf(n);
+        double v = n;
+        int unit = -1;
+        while (v >= 1000 && unit < 5) {
+            v /= 1000;
+            unit++;
+        }
+        return String.format(v < 10 ? "%.2f" : v < 100 ? "%.1f" : "%.0f", v) + "KMGTPE".charAt(unit);
+    }
+
+    /** Cuts text that is wider than {@code width} and marks the cut with "…". */
+    private static String fitted(Font font, String s, int width) {
+        if (font.width(s) <= width) return s;
+        return font.plainSubstrByWidth(s, Math.max(0, width - font.width("…"))).stripTrailing() + "…";
     }
 
     private static boolean overCpuList(double mx, double my) {
