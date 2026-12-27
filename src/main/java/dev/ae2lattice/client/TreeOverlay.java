@@ -152,8 +152,12 @@ public final class TreeOverlay {
         dotStep = 0;
     }
 
+    private static Theme autoTheme() {
+        return DarkModeEverywhere.dark() ? Theme.DARK : Theme.LIGHT;
+    }
+
     private static void updateTheme() {
-        var t = benchTheme != null ? benchTheme : LatticeConfig.THEME.get();
+        var t = benchTheme != null ? benchTheme : LatticeConfig.theme(autoTheme());
         if (t == theme) return;
         theme = t;
         // colours are baked into the cached graphics, formatting codes into the texts of cards
@@ -164,7 +168,7 @@ public final class TreeOverlay {
     private static void switchTheme() {
         var other = theme == Theme.DARK ? Theme.LIGHT : Theme.DARK;
         if (benchTheme != null) benchTheme = other;
-        else LatticeConfig.setTheme(other);
+        else LatticeConfig.setTheme(other, autoTheme());
     }
 
     private static void setTreeMode(boolean on) {
@@ -451,7 +455,7 @@ public final class TreeOverlay {
         // forget everything drawn so far depth-wise, so nothing underneath can poke through the tree view
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         if (!dev.ae2lattice.dev.Perf.ON) {
-            render(e.getScreen(), g, e.getMouseX(), e.getMouseY());
+            draw(e.getScreen(), g, e.getMouseX(), e.getMouseY());
             return;
         }
         if (benchPan) {
@@ -462,9 +466,16 @@ public final class TreeOverlay {
             camY = (float) (m.minY + (m.maxY - m.minY - (gy1 - gy0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.43)));
         }
         long t0 = System.nanoTime();
-        render(e.getScreen(), g, benchNow >= 0 ? -1 : e.getMouseX(), benchNow >= 0 ? -1 : e.getMouseY());
-        g.flush();
+        draw(e.getScreen(), g, benchNow >= 0 ? -1 : e.getMouseX(), benchNow >= 0 ? -1 : e.getMouseY());
         dev.ae2lattice.dev.Perf.addOverlay(System.nanoTime() - t0);
+    }
+
+    private static void draw(Screen screen, GuiGraphics g, int mx, int my) {
+        updateTheme(); // looks at Dark Mode Everywhere, so before it is paused
+        DarkModeEverywhere.paused(() -> {
+            render(screen, g, mx, my);
+            g.flush();
+        });
     }
 
     private static void render(Screen screen, GuiGraphics g, int mx, int my) {
@@ -472,7 +483,6 @@ public final class TreeOverlay {
         var font = mc.font;
         var model = ClientState.MODEL;
         long now = benchNow >= 0 ? benchNow : Util.getMillis();
-        updateTheme();
         hits.clear();
 
         var pose = g.pose();
@@ -825,11 +835,13 @@ public final class TreeOverlay {
         pose.pushPose();
         pose.translate(nodeX(n, shake) + level.iconX() - size / 2, Math.round(n.y) + level.iconY() - size / 2, 0);
         pose.scale(size / 16, size / 16, 1);
+        long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
         AEKeyRendering.drawInGui(Minecraft.getInstance(), g, 0, 0, n.key);
+        if (dev.ae2lattice.dev.Perf.ON) ItemBatch.slow(t0, n.key);
         pose.popPose();
     }
 
-   private static void cacheFailed(Throwable t) {
+    private static void cacheFailed(Throwable t) {
         dev.ae2lattice.Lattice.LOG.warn("Lattice: can't cache the tree's graphics, drawing it the slower way", t);
         GraphCache.broken = true;
         noTint();

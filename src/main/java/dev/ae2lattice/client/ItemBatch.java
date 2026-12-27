@@ -11,6 +11,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 
+import dev.ae2lattice.dev.Perf;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -91,14 +92,24 @@ final class ItemBatch {
         size = 0;
     }
 
+    /** Developer benchmark only: names the icon behind a slow frame. */
+    static void slow(long since, Object what) {
+        long ns = System.nanoTime() - since;
+        if (ns > 3_000_000) dev.ae2lattice.Lattice.LOG.info("Lattice slow icon: {} ms for {}", ns / 1e6, what);
+    }
+
     private void drawGroup(GuiGraphics g, Minecraft mc, boolean blockLight) {
         var pose = g.pose();
         for (int i = 0; i < size; i++) {
             var e = entries.get(i);
             if (e.model.usesBlockLight() != blockLight) continue;
+            long t0 = Perf.ON ? System.nanoTime() : 0;
             renderIcon(mc, pose, buffers, e.stack, e.model, e.x, e.y, e.z, e.scale);
+            if (Perf.ON) slow(t0, e.stack.getItem());
         }
+        long t0 = Perf.ON ? System.nanoTime() : 0;
         buffers.endBatch();
+        if (Perf.ON) slow(t0, "sending " + size + " icons");
     }
 
     /** Exactly what GuiGraphics.renderItem(stack, 0, 0) does after translate(x, y, z) and scale(scale), minus the flush. */

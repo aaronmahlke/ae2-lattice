@@ -5,10 +5,12 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class LatticeConfig {
     public enum DefaultView { REMEMBER, GRID, TREE }
 
+    public enum ThemeChoice { AUTO, LIGHT, DARK }
+
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.EnumValue<DefaultView> DEFAULT_VIEW;
     public static final ForgeConfigSpec.BooleanValue LAST_VIEW_TREE;
-    public static final ForgeConfigSpec.EnumValue<Theme> THEME;
+    public static final ForgeConfigSpec.EnumValue<ThemeChoice> THEME;
     public static final ForgeConfigSpec.BooleanValue ANIMATIONS;
     public static final ForgeConfigSpec.BooleanValue CACHED_RENDERING;
     public static final ForgeConfigSpec.BooleanValue CELEBRATE;
@@ -28,8 +30,9 @@ public final class LatticeConfig {
         LAST_VIEW_TREE = c.comment("Last used view (managed automatically).")
                 .define("lastViewWasTree", true);
         THEME = c.comment("Colours of the tree view: LIGHT = like AE2's own screens, DARK = dark greys, easier on the eyes at night.",
+                        "AUTO = dark while the mod Dark Mode Everywhere is switched to dark, otherwise light.",
                         "The sun/moon button at the top of the tree view switches this too.")
-                .defineEnum("theme", Theme.LIGHT);
+                .defineEnum("theme", ThemeChoice.AUTO);
         ANIMATIONS = c.comment("Show items travelling between steps, and let cards change smoothly when zooming or when a step's status changes.")
                 .define("animations", true);
         CACHED_RENDERING = c.comment("Keep the tree's icons, lines and text on the graphics card instead of drawing them anew every frame.",
@@ -70,9 +73,20 @@ public final class LatticeConfig {
         }
     }
 
-    public static void setTheme(Theme theme) {
-        if (THEME.get() != theme) {
-            THEME.set(theme);
+    /** @param auto what AUTO means right now */
+    public static Theme theme(Theme auto) {
+        return switch (THEME.get()) {
+            case AUTO -> auto;
+            case LIGHT -> Theme.LIGHT;
+            case DARK -> Theme.DARK;
+        };
+    }
+
+    /** Picking what AUTO would show anyway goes back to AUTO. */
+    public static void setTheme(Theme theme, Theme auto) {
+        var choice = theme == auto ? ThemeChoice.AUTO : theme == Theme.DARK ? ThemeChoice.DARK : ThemeChoice.LIGHT;
+        if (THEME.get() != choice) {
+            THEME.set(choice);
             THEME.save();
         }
     }

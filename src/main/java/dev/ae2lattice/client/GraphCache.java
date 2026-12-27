@@ -413,6 +413,7 @@ final class GraphCache {
     }
 
     void drawIcons(GuiGraphics g, ZoomLevel level, float shake, float hum) {
+        long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
         g.flush();
         float opacity = 1 - level.blocks(), machines = level.details();
         for (int light = 0; light < 2; light++) {
@@ -434,6 +435,7 @@ final class GraphCache {
         }
         RenderSystem.setShaderColor(1, 1, 1, 1);
         Lighting.setupFor3DItems();
+        if (dev.ae2lattice.dev.Perf.ON) ItemBatch.slow(t0, "the cached icons");
     }
 
     /** Uses the current shader colour. */
