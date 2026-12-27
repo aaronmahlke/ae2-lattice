@@ -78,6 +78,9 @@ public final class StressRig {
     /** Bench marker hub=N: three steps per layer get N inputs each. */
     private static final int HUB = DevMode.intParam("hub", 0);
 
+    /** Bench marker quantum=1: jobs run on an AdvancedAE Quantum Computer; 2: only the big one, the small one on AE2's CPU. */
+    private static final int QUANTUM = DevMode.intParam("quantum", 0);
+
     private static Rig rig;
 
     private record Pat(List<GenericStack> in, List<GenericStack> out) {}
@@ -275,6 +278,7 @@ public final class StressRig {
         if (CHAOS) for (int dx = 0; dx < 2; dx++) for (int dy = 0; dy < 2; dy++) for (int dz = 0; dz < 2; dz++) {
             level.setBlock(new BlockPos(ox + dx, oy + 1 + dy, oz + dz), AEBlocks.CRAFTING_STORAGE_256K.block().defaultBlockState(), 3);
         }
+        if (QUANTUM > 0) command(r, String.format("setblock %d %d %d advanced_ae:quantum_core", ox + 2, oy + 1, oz)); // one core is a complete computer
         r.terminal = new BlockPos(ox - 1, oy, oz + 1);
         command(r, String.format("setblock %d %d %d ae2:cable_bus{cable:{id:\"ae2:fluix_glass_cable\"},up:{id:\"ae2:crafting_terminal\"}}",
                 r.terminal.getX(), r.terminal.getY(), r.terminal.getZ()));
@@ -425,7 +429,12 @@ public final class StressRig {
             r.stage = 2;
             return;
         }
-        var res = cs.submitJob(plan, null, null, false, IActionSource.ofPlayer(r.player, host));
+        if (QUANTUM > 0) {
+            Lattice.LOG.info("Lattice stress rig: block at the computer's place: {}", r.level.getBlockState(r.origin.offset(2, 1, 0)));
+            for (var cpu : cs.getCpus()) Lattice.LOG.info("Lattice stress rig: CPU {} storage {} busy {}", cpu.getClass().getSimpleName(), cpu.getAvailableStorage(), cpu.isBusy());
+        }
+        var src = IActionSource.ofPlayer(r.player, host);
+        var res = QUANTUM > 0 ? submitToQuantum(r, plan, src) : cs.submitJob(plan, null, null, false, src);
         if (!res.successful()) {
             status = "failed: submit " + res.errorCode() + " (" + plan.bytes() + " bytes)";
             Lattice.LOG.error("Lattice stress rig: {}", status);
@@ -439,6 +448,18 @@ public final class StressRig {
         status = "job running";
     }
 
+    /** AE2 would pick any CPU that fits, so jobs go to the Quantum Computer directly, like AdvancedAE's own mixin does. */
+    private static appeng.api.networking.crafting.ICraftingSubmitResult submitToQuantum(Rig r, ICraftingPlan plan, IActionSource src)
+            throws Exception {
+        var be = r.level.getBlockEntity(r.origin.offset(2, 1, 0));
+        var computer = be.getClass().getMethod("getCluster").invoke(be);
+        for (var m : computer.getClass().getMethods()) {
+            if (m.getName().equals("submitJob") && m.getParameterCount() == 4) {
+                return (appeng.api.networking.crafting.ICraftingSubmitResult) m.invoke(computer, providerNode(r).getGrid(), plan, src, null);
+            }
+        }
+        throw new NoSuchMethodException("submitJob");
+    }
     private static void openMenu(Rig r) {
         if (r.level.getBlockEntity(r.terminal) instanceof CableBusBlockEntity cb
                 && cb.getPart(Direction.UP) instanceof AEBasePart part) {
@@ -456,8 +477,9 @@ public final class StressRig {
             return;
         }
         var cs = providerNode(r).getGrid().getCraftingService();
-        CraftingCPUCluster busy = null;
-        for (var cpu : cs.getCpus()) if (cpu.isBusy() && cpu instanceof CraftingCPUCluster c) busy = c;
+        appeng.api.networking.crafting.ICraftingCPU busy = null;
+        for (var cpu : cs.getCpus()) if (cpu.isBusy()) busy = cpu;
+        if (busy != null) Lattice.LOG.info("Lattice stress rig: the job runs on a {}", busy.getClass().getSimpleName());
         var f = CraftingStatusMenu.class.getDeclaredField("cpuSerialMap");
         f.setAccessible(true);
         var map = (Map<Object, Integer>) f.get(sm);
@@ -516,7 +538,7 @@ public final class StressRig {
                         chaosJob = () -> {
                             if (!calc.isDone()) return false;
                             try {
-                                var res = cs.submitJob(calc.get(), null, small, false, src);
+                                var res = QUANTUM == 1 ? submitToQuantum(r, calc.get(), src) : cs.submitJob(calc.get(), null, small, false, src);
                                 Lattice.LOG.info("Lattice stress rig: small job submitted: {}", res.successful() ? "ok" : res.errorCode());
                             } catch (Exception e) {
                                 Lattice.LOG.error("Lattice stress rig: small job failed", e);
@@ -535,8 +557,7 @@ public final class StressRig {
                 }
                 case "open" -> openMenu(r);
                 case "cancel" -> {
-                    big.cancelJob();
-                    small.cancelJob();
+                    for (var cpu : List.copyOf(providerNode(r).getGrid().getCraftingService().getCpus())) if (cpu.isBusy()) cpu.cancelJob();
                 }
                 default -> throw new IllegalArgumentException(op);
             }
