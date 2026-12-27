@@ -108,13 +108,14 @@ public final class ServerHooks {
                 if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
                 if (data != null) {
                     var sub = entry.getValue();
-                    var out = sub.sent.next(data, data.newView, (int) (tick - sub.lastSentTick));
+                    var out = dev.ae2lattice.net.SnapshotDelta.split(
+                            sub.sent.next(data, data.newView, (int) (tick - sub.lastSentTick)));
                     sub.lastSentTick = tick;
                     if (sub.mirror != null) {
                         var result = sub.mirror.check(out, data);
                         if (result != null) Lattice.LOG.info("Lattice verify: {}", result);
                     }
-                    LatticeNetwork.sendTo(player, out);
+                    for (var part : out) LatticeNetwork.sendTo(player, part);
                 }
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);

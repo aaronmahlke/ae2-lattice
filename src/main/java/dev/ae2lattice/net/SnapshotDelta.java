@@ -81,6 +81,69 @@ public final class SnapshotDelta {
         }
     }
 
+    /** Minecraft refuses packets over 1 MiB. */
+    private static final int MAX_BYTES = 600 * 1024;
+
+    /** Cuts a snapshot that may be too big for one packet into several; applying them in order gives the same result. */
+    public static List<SnapshotData> split(SnapshotData d) {
+        int patterns = d.structure == null ? 0 : d.structure.size();
+        if (!d.hasJob || patterns + d.states.size() + d.keys.size() < 1000) return List.of(d);
+        var out = new ArrayList<SnapshotData>();
+        var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer(MAX_BYTES + (64 << 10)));
+        try {
+            var part = d.copyHeader();
+            part.delta = d.delta;
+            part.ticks = d.ticks;
+            part.removedKeys = d.removedKeys;
+            if (d.structure != null) part.structure = new ArrayList<>();
+            out.add(part);
+            for (int i = 0; i < patterns; i++) {
+                var p = d.structure.get(i);
+                p.write(buf);
+                if (buf.writerIndex() > MAX_BYTES && !part.structure.isEmpty()) {
+                    out.add(part = nextPart(d));
+                    part.structure = new ArrayList<>();
+                    part.moreStructure = true;
+                    buf.clear();
+                    p.write(buf);
+                }
+                part.structure.add(p);
+            }
+            for (var s : d.states) {
+                int before = buf.writerIndex();
+                s.write(buf);
+                if (buf.writerIndex() > MAX_BYTES && before > 0) {
+                    out.add(part = nextPart(d));
+                    buf.clear();
+                    s.write(buf);
+                }
+                part.states.add(s);
+            }
+            for (var k : d.keys) {
+                int before = buf.writerIndex();
+                k.write(buf);
+                if (buf.writerIndex() > MAX_BYTES && before > 0) {
+                    out.add(part = nextPart(d));
+                    buf.clear();
+                    k.write(buf);
+                }
+                part.keys.add(k);
+            }
+        } finally {
+            buf.release();
+        }
+        return out;
+    }
+
+    private static SnapshotData nextPart(SnapshotData d) {
+        var part = d.copyHeader();
+        part.structure = null;
+        part.events = new ArrayList<>();
+        part.delta = true;
+        part.ticks = 0;
+        return part;
+    }
+
     /** Client side: bring the state we have up to date with a received snapshot. */
     public static void apply(SnapshotData d, Map<Integer, PatternState> states, Map<AEKey, KeyState> keys) {
         if (d.delta) {
@@ -172,16 +235,26 @@ public final class SnapshotDelta {
     public static final class Mirror {
         private final Map<Integer, PatternState> states = new HashMap<>();
         private final Map<AEKey, KeyState> keys = new HashMap<>();
+        private int steps;
         private long checked, wrong;
 
         @Nullable
-        public String check(SnapshotData sent, SnapshotData full) {
+        public String check(List<SnapshotData> parts, SnapshotData full) {
             if (!full.hasJob) return null;
-            var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
-            sent.write(buf);
-            apply(SnapshotData.read(buf), states, keys);
-            if (buf.readableBytes() != 0) wrong++;
-            buf.release();
+            int biggest = 0, sentSteps = 0, sentKeys = 0;
+            for (var sent : parts) {
+                var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+                sent.write(buf);
+                biggest = Math.max(biggest, buf.writerIndex());
+                var got = SnapshotData.read(buf);
+                if (got.structure != null) steps = got.structure.size() + (got.moreStructure ? steps : 0);
+                apply(got, states, keys);
+                if (buf.readableBytes() != 0) wrong++;
+                buf.release();
+                sentSteps += sent.states.size();
+                sentKeys += sent.keys.size();
+            }
+            if (steps != full.states.size()) wrong++;
             if (states.size() != full.states.size() || keys.size() != full.keys.size()) wrong++;
             for (var s : full.states) {
                 checked++;
@@ -192,8 +265,8 @@ public final class SnapshotDelta {
                 checked++;
                 if (!k.equals(keys.get(k.key()))) wrong++;
             }
-            return "client copy vs full snapshot: " + checked + " checked, " + wrong + " wrong; this packet: "
-                    + sent.states.size() + " steps, " + sent.keys.size() + " items";
+            return "client copy vs full snapshot: " + checked + " checked, " + wrong + " wrong; this update: "
+                    + sentSteps + " steps, " + sentKeys + " items in " + parts.size() + " packet(s), biggest " + biggest / 1024 + " KB";
         }
     }
 

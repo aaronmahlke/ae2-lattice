@@ -159,17 +159,26 @@ final class SnapshotBuilder {
         }
 
         Perf.lap("keyset");
-        var all = new KeyCounter();
-        logic.getAllItems(all);
-        Set<AEKey> extra = new LinkedHashSet<>(); // in the CPU, but not made or used by any step
-        for (var e : all) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        // Items in the CPU that no step makes or uses. Building AE2's complete list is slow (it copies the whole job),
+        // so the parts that matter are read directly and the complete list is only a once-per-second safety net.
+        if (now - jt.otherKeysTick >= 20) {
+            jt.otherKeysTick = now;
+            var all = new KeyCounter();
+            logic.getAllItems(all);
+            Set<AEKey> other = new LinkedHashSet<>();
+            for (var e : all) if (!jt.hasKey(e.getKey())) other.add(e.getKey());
+            jt.otherKeys = other;
+        }
+        Set<AEKey> extra = new LinkedHashSet<>(jt.otherKeys);
+        for (var e : logic.getInventory().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
+        for (var e : ja.ae2lattice$getWaitingFor().list) if (!jt.hasKey(e.getKey())) extra.add(e.getKey());
         if (d.finalOutput != null && !jt.hasKey(d.finalOutput.what())) extra.add(d.finalOutput.what());
         Perf.lap("items");
         for (int i = 0; i < pending.length; i++) {
             var k = jt.keys.get(i);
             d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending[i]));
         }
-        for (var k : extra) d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), 0));
+        for (var k : extra) if (!jt.hasKey(k)) d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), 0));
         Perf.lap("amounts");
         if (VERIFY) verifyPending(logic, d);
 

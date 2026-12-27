@@ -271,6 +271,8 @@ public final class SnapshotData {
 
     /** true = {@link #states}, {@link #keys} only hold what changed, see {@link SnapshotDelta}. */
     public boolean delta;
+    /** true = {@link #structure} adds to what the client has (a huge job sent in several packets). */
+    public boolean moreStructure;
     /** For deltas: server ticks since the previous snapshot. */
     public int ticks;
     /** For deltas: items that are no longer part of the job. */
@@ -341,6 +343,7 @@ public final class SnapshotData {
         b.writeBoolean(suspended);
         b.writeBoolean(structure != null);
         if (structure != null) {
+            b.writeBoolean(moreStructure);
             b.writeVarInt(structure.size());
             for (var p : structure) p.write(b);
         }
@@ -386,6 +389,7 @@ public final class SnapshotData {
         d.remainingItems = b.readVarLong();
         d.suspended = b.readBoolean();
         if (b.readBoolean()) {
+            d.moreStructure = b.readBoolean();
             int n = b.readVarInt();
             d.structure = new ArrayList<>(n);
             for (int i = 0; i < n; i++) d.structure.add(PatternInfo.read(b));

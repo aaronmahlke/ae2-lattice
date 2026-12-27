@@ -201,7 +201,8 @@ public final class StressRig {
                     addInput(inputs.get(parent), keys.get(child), 1 + rnd.nextInt(2));
                 }
                 for (int parent : cur) {
-                    int extra = rnd.nextInt(3);
+                    // AE2 plans every shared branch separately, which explodes on huge jobs: no shared steps there
+                    int extra = r.steps > 5000 ? 0 : rnd.nextInt(3);
                     for (int j = 0; j < extra; j++) {
                         addInput(inputs.get(parent), keys.get(next.get(rnd.nextInt(next.size()))), 1 + rnd.nextInt(2));
                     }

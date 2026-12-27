@@ -51,6 +51,10 @@ public final class JobTrack {
     /** Pushes that still expect an item, oldest first. */
     private final Map<AEKey, ArrayDeque<PatternTrack.InFlight>> waiting = new java.util.HashMap<>();
 
+    /** Items in the CPU that no step makes or uses, from AE2's complete (but slow to get) list; refreshed every second. */
+    java.util.Set<AEKey> otherKeys = java.util.Set.of();
+    long otherKeysTick = Long.MIN_VALUE / 2;
+
     private int keyIndex(AEKey key) {
         int i = keyIndex.getOrDefault(key, -1);
         if (i < 0) {

@@ -132,7 +132,7 @@ public final class TreeModel {
         lastUpdateMs = nowMs;
         version++;
         if (d.structure != null) {
-            patterns.clear();
+            if (!d.moreStructure) patterns.clear();
             for (var p : d.structure) patterns.put(p.id(), p);
             rebuild();
             layoutChanged = true;
