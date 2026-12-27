@@ -134,7 +134,11 @@ public final class TreeOverlay {
     }
 
     // ---- developer benchmark (LatticeBench, only with -Dae2lattice.bench=true)
-    static boolean benchActive, benchLegacy;
+    static boolean benchActive, benchLegacy, benchPan;
+
+    static void benchTree(boolean on) {
+        if (treeMode != on) setTreeMode(on);
+    }
 
     static void benchView(boolean fitAll) {
         needFit = fitAll;
@@ -362,12 +366,21 @@ public final class TreeOverlay {
         g.flush();
         // forget everything drawn so far depth-wise, so nothing underneath can poke through the tree view
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        if (!dev.ae2lattice.dev.Perf.ON) {
+            render(e.getScreen(), g, e.getMouseX(), e.getMouseY());
+            return;
+        }
+        if (benchPan) {
+            // sweep back and forth across the whole tree (and up/down), like someone dragging around
+            var m = ClientState.MODEL;
+            double t = System.nanoTime() / 1e9;
+            camX = (float) (m.minX + (m.maxX - m.minX - (gx1 - gx0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.7)));
+            camY = (float) (m.minY + (m.maxY - m.minY - (gy1 - gy0) / zoom) * (0.5 + 0.5 * Math.sin(t * 0.43)));
+        }
         long t0 = System.nanoTime();
         render(e.getScreen(), g, e.getMouseX(), e.getMouseY());
-        if (e.getScreen() instanceof LatticeBench.BenchScreen b) {
-            g.flush();
-            b.addOverlayTime(System.nanoTime() - t0);
-        }
+        g.flush();
+        dev.ae2lattice.dev.Perf.overlayNs += System.nanoTime() - t0;
     }
 
     private static void render(Screen screen, GuiGraphics g, int mx, int my) {

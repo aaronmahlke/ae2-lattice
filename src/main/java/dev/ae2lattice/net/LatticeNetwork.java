@@ -64,11 +64,23 @@ public final class LatticeNetwork {
 
     public record SnapshotPacket(SnapshotData data) {
         void write(FriendlyByteBuf b) {
+            if (!dev.ae2lattice.dev.Perf.ON) {
+                data.write(b);
+                return;
+            }
+            long t0 = System.nanoTime();
+            int w0 = b.writerIndex();
             data.write(b);
+            dev.ae2lattice.dev.Perf.addEncode(System.nanoTime() - t0, b.writerIndex() - w0);
         }
 
         static SnapshotPacket read(FriendlyByteBuf b) {
-            return new SnapshotPacket(SnapshotData.read(b));
+            if (!dev.ae2lattice.dev.Perf.ON) return new SnapshotPacket(SnapshotData.read(b));
+            long t0 = System.nanoTime();
+            int r0 = b.readerIndex();
+            var p = new SnapshotPacket(SnapshotData.read(b));
+            dev.ae2lattice.dev.Perf.addDecode(System.nanoTime() - t0, b.readerIndex() - r0);
+            return p;
         }
 
         void handle(Supplier<NetworkEvent.Context> ctx) {
