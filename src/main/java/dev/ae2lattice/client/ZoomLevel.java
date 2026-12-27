@@ -3,8 +3,8 @@ package dev.ae2lattice.client;
 import dev.ae2lattice.Theme;
 
 /**
- * How much of a card is shown, depending on how big it really is on screen: close (everything), medium (icon and name),
- * far (icon on a strong colour), very far (just a block). Between two levels everything changes smoothly: {@link #at}
+ * How much of a card is shown, depending on how big it really is on screen: close (everything), medium (the same
+ * card without the machine strip and line labels), far (icon on a strong colour), very far (just a block). Between two levels everything changes smoothly: {@link #at}
  * runs from one to the other, and all sizes and opacities are functions of it, so it can turn around at any time.
  */
 final class ZoomLevel {
@@ -72,7 +72,7 @@ final class ZoomLevel {
         return position != target;
     }
 
-    // ---- everything below follows the approved mockup
+    // ---- everything below follows the approved mockup, except for the medium view
 
     /** 0 = close, 1 = any other level */
     float calm() {
@@ -89,7 +89,7 @@ final class ZoomLevel {
         return clamp(at - 2);
     }
 
-    /** Opacity of what only the close view has: small texts and the machine strip. */
+    /** Opacity of what only the close view has: the machine strip. */
     float details() {
         return clamp(1 - at * 1.6f);
     }
@@ -98,27 +98,27 @@ final class ZoomLevel {
         return clamp(1 - at * 1.5f);
     }
 
-    /** Opacity of the big names of the medium view. */
-    float names() {
-        return clamp(1 - Math.abs(at - 1) * 1.6f);
+    /** Opacity of the card's own texts. */
+    float texts() {
+        return clamp(1 - (at - 1) * 1.6f);
     }
 
     /** By how much cards are taller than in the close view: they take the room of the machine strip. */
     float growth() {
-        return TreeModel.CHIP_H * calm();
+        return TreeModel.CHIP_H * strong();
     }
 
     float iconSize() {
-        return pick(16, 27, 33, 33);
+        return pick(16, 16, 33, 33);
     }
 
     /** Middle of the icon, from the card's top left corner. */
     float iconX() {
-        return pick(12, 18, 60, 60);
+        return pick(12, 12, 60, 60);
     }
 
     float iconY() {
-        return pick(15, 18, 18, 20);
+        return pick(15, 15, 18, 20);
     }
 
     /** How far finished steps are covered by the background colour. */

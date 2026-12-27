@@ -44,7 +44,6 @@ public final class TreeModel {
         PatternState state;
         String name, line1, line2, chipName, chipStatus;
         /** uncut */
-        String fullName;
         /** 0 = unknown */
         long totalRuns;
         long perRun = 1;
@@ -138,7 +137,7 @@ public final class TreeModel {
     /** The theme changed: texts kept on cards and lines contain its formatting codes, so make them again. */
     void forgetTexts() {
         version++;
-        for (var n : nodes) n.name = n.fullName = null;
+        for (var n : nodes) n.name = null;
         for (var e : edges) e.label = null;
     }
 

@@ -53,7 +53,6 @@ final class GraphCache {
         final Baked[] baked;
         List<Object> content;
         long checkedVersion = -1;
-        float pixel;
 
         Part(int count) {
             baked = new Baked[count];
@@ -71,8 +70,8 @@ final class GraphCache {
         float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
         /** [2 * motion + (0 = flat lighting, 1 = block lighting)] */
         final Part icons = new Part(4), machines = new Part(6);
-        /** close: [0 = still, 1 = shaking] */
-        final Part text = new Part(2), labels = new Part(1), names = new Part(1);
+        /** text and strip (of the machine): [0 = still, 1 = shaking] */
+        final Part text = new Part(2), strip = new Part(2), labels = new Part(1);
         final List<Node> liveIcons = new ArrayList<>();
         /** fluids etc., drawn by AE2 */
         final List<Node> otherKeys = new ArrayList<>();
@@ -84,7 +83,7 @@ final class GraphCache {
         }
 
         void close() {
-            for (var p : new Part[] { icons, machines, text, labels, names }) p.close();
+            for (var p : new Part[] { icons, machines, text, strip, labels }) p.close();
         }
     }
 
@@ -222,14 +221,12 @@ final class GraphCache {
             // What is on its way out keeps the look it has. What is coming in is built a few tiles per frame (it starts
             // out transparent), and all of it once the level is reached.
             if (level.target == ZoomLevel.CLOSE) {
-                if (due(t.text, model, level)) prepareText(t, model, font);
+                if (due(t.strip, model, level)) prepareStrip(t, model, font);
                 if (due(t.labels, model, level)) prepareLabels(t, model, font);
                 if (due(t.machines, model, level)) prepareMachines(t, model, font);
             }
+            if (level.target <= ZoomLevel.MEDIUM && due(t.text, model, level)) prepareText(t, model, font);
             if (level.target != ZoomLevel.VERY_FAR && due(t.icons, model, level)) prepareIcons(t, model, level);
-            if (level.target == ZoomLevel.MEDIUM) {
-                if (due(t.names, model, level) || t.names.pixel != pixel && !Budget.spent()) prepareNames(t, model, font, pixel);
-            }
         }
     }
 
@@ -246,7 +243,7 @@ final class GraphCache {
     }
 
     private static void prepareText(Tile t, TreeModel model, Font font) {
-        var content = new ArrayList<Object>(t.nodes.size() * 7);
+        var content = new ArrayList<Object>(t.nodes.size() * 5);
         for (var n : t.nodes) {
             TreeOverlay.view(model, font, n);
             content.add(n.status == Status.STALLED);
@@ -254,8 +251,6 @@ final class GraphCache {
             content.add(n.name);
             content.add(n.line1);
             content.add(n.line2);
-            content.add(n.chipName);
-            content.add(n.chip == null ? null : n.chipStatus);
         }
         if (!changed(t.text, model, content)) return;
         for (int i = 0; i < 2; i++) {
@@ -269,6 +264,26 @@ final class GraphCache {
         }
     }
 
+    private static void prepareStrip(Tile t, TreeModel model, Font font) {
+        var content = new ArrayList<Object>(t.nodes.size() * 3);
+        for (var n : t.nodes) {
+            TreeOverlay.view(model, font, n);
+            content.add(n.status == Status.STALLED);
+            content.add(n.chip == null ? null : n.chipName);
+            content.add(n.chip == null ? null : n.chipStatus);
+        }
+        if (!changed(t.strip, model, content)) return;
+        for (int i = 0; i < 2; i++) {
+            boolean shaking = i == 1;
+            t.strip.baked[i].rebuild(false, buffers -> {
+                var pose = new PoseStack();
+                for (var n : t.nodes) {
+                    if ((n.status == Status.STALLED) == shaking) TreeOverlay.stripText(pose, buffers, font, n);
+                }
+            });
+        }
+    }
+
     private static void prepareLabels(Tile t, TreeModel model, Font font) {
         var content = new ArrayList<Object>(t.nodes.size() * 2);
         for (var n : t.nodes) for (var e : n.out) content.add(TreeOverlay.edgeLabel(font, model, e));
@@ -276,18 +291,6 @@ final class GraphCache {
         t.labels.baked[0].rebuild(false, buffers -> {
             var pose = new PoseStack();
             for (var n : t.nodes) for (var e : n.out) TreeOverlay.edgeLabelText(pose, buffers, font, model, e);
-        });
-    }
-
-    /** The big names of the medium view. Their size is fixed on screen, so they depend on the zoom. */
-    private static void prepareNames(Tile t, TreeModel model, Font font, float pixel) {
-        var content = new ArrayList<Object>(t.nodes.size());
-        for (var n : t.nodes) content.add(model.statusNow(n) == Status.DONE);
-        if (!changed(t.names, model, content) && t.names.pixel == pixel) return;
-        t.names.pixel = pixel;
-        t.names.baked[0].rebuild(false, buffers -> {
-            var pose = new PoseStack();
-            for (var n : t.nodes) TreeOverlay.bigName(pose, buffers, font, n, pixel);
         });
     }
 
@@ -447,9 +450,12 @@ final class GraphCache {
         }
     }
 
-    void drawNames(GuiGraphics g) {
+    void drawStripText(GuiGraphics g, float shake) {
         g.flush();
-        for (var t : shown) t.names.baked[0].draw(g, 0, 0);
+        for (var t : shown) {
+            t.strip.baked[0].draw(g, 0, 0);
+            t.strip.baked[1].draw(g, shake, 0);
+        }
     }
 
     void drawLabels(GuiGraphics g) {

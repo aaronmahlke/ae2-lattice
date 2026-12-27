@@ -90,6 +90,7 @@ final class ChaosBench {
             run("", 1, () -> TreeOverlay.benchZoom(z, 0.4f, 0.5f));
             idle(12);
             shot(when + "-" + names[i]);
+            expect("the mouse finds every card (" + names[i] + ")", () -> TreeOverlay.benchHoverMisses() == 0);
         }
     }
 

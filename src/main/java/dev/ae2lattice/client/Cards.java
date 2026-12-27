@@ -38,8 +38,8 @@ final class Cards {
     private static final int STATUS = 7, FINISHED = 8, ROOT = 16, PROGRESS = 32, PROGRESS_SHIFT = 8, PROGRESS_STEPS = 128;
     private static final Status[] STATUSES = Status.values();
 
-    /** Half the size of the smallest area that reacts to the mouse, in GUI pixels (zoomed out). */
-    private static final float REACH = 6;
+    /** Half the height of the smallest area that reacts to the mouse, in GUI pixels: cards smaller than that reach a bit further. */
+    private static final float REACH = 4;
 
     static final class Chunk {
         final Node[] nodes;
@@ -250,22 +250,20 @@ final class Cards {
         return visible;
     }
 
-    /** The card at this place of the tree. Zoomed out, the closest one within a few pixels; stuck ones first. */
+    /** The card at this place of the tree. Where cards are tiny, otherwise the closest one within a few pixels. */
     @Nullable
     Node at(double x, double y, ZoomLevel lv, float zoom) {
-        float height = TreeModel.NODE_H + (lv.target == ZoomLevel.CLOSE ? 0 : TreeModel.CHIP_H);
-        double reach = lv.target >= ZoomLevel.FAR ? REACH / zoom : 0;
+        float height = TreeModel.NODE_H + lv.growth();
+        double reach = Math.max(0, REACH / zoom - height / 2);
         Node best = null;
-        double bestDist = Double.MAX_VALUE;
+        double bestDist = reach * reach;
         for (var c : shown) {
             if (x < c.x0 - reach || x > c.x1 + reach || y < c.y0 - reach || y > c.y1 + reach) continue;
             for (var n : c.nodes) {
                 double dx = Math.max(0, Math.max(n.x - x, x - n.x - TreeModel.NODE_W));
                 double dy = Math.max(0, Math.max(n.y - y, y - n.y - height));
-                double dist = Math.max(dx, dy);
-                if (dist > reach) continue;
-                // its glow covers its tiny neighbours
-                if (n.status == Status.STALLED && lv.target == ZoomLevel.VERY_FAR) dist -= reach / 2;
+                if (dx == 0 && dy == 0) return n; // right under the mouse
+                double dist = dx * dx + dy * dy;
                 if (dist >= bestDist) continue;
                 bestDist = dist;
                 best = n;
@@ -274,6 +272,19 @@ final class Cards {
         return best;
     }
 
+    /** Developer check: how many cards in view aren't found when pointing at them, or just next to them. */
+    int hoverMisses(ZoomLevel lv, float zoom) {
+        int wrong = 0;
+        float height = TreeModel.NODE_H + lv.growth();
+        double beside = Math.max(0, REACH / zoom - height / 2) / 2;
+        for (var n : visible()) {
+            double y = n.y + height / 2;
+            if (at(n.x + 1, n.y + 1, lv, zoom) != n || at(n.x + TreeModel.NODE_W / 2.0, y, lv, zoom) != n
+                    || at(n.x + TreeModel.NODE_W - 1, n.y + height - 1, lv, zoom) != n
+                    || beside > 0 && beside < 30 && at(n.x + TreeModel.NODE_W + beside, y, lv, zoom) != n) wrong++;
+        }
+        return wrong;
+    }
     // ---------------------------------------------------------------------------------------------
     // drawing
 
@@ -309,13 +320,13 @@ final class Cards {
             }
             closeQuads();
         }
-        layer(BAR, level.calm() * (1 - blocks), shake);
-        if (!fading.isEmpty() && level.calm() > 0 && blocks < 1) {
+        layer(BAR, strong * (1 - blocks), shake);
+        if (!fading.isEmpty() && strong > 0 && blocks < 1) {
             openQuads();
             for (var n : fading) {
                 if ((codeOf(n) & PROGRESS) != 0) continue;
                 quads.alpha = 1 - faded(n, now);
-                fade(n, BAR, level.calm() * (1 - blocks));
+                fade(n, BAR, strong * (1 - blocks));
             }
             closeQuads();
         }
@@ -340,7 +351,8 @@ final class Cards {
             closeQuads();
         }
 
-        float visibleGlow = ZoomLevel.clamp((level.at - 0.5f) * 2);
+        // built for cards at their full height, so it waits until they (almost) are
+        float visibleGlow = ZoomLevel.clamp((level.at - 1.5f) * 2);
         if (visibleGlow <= 0) return;
         float pulse = 0.5f + 0.5f * (float) Math.sin(now / 260.0);
         float alpha = (0.28f + 0.22f * pulse) * visibleGlow;

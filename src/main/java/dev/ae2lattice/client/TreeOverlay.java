@@ -209,6 +209,10 @@ public final class TreeOverlay {
         return cards.visible().size() + " cards";
     }
 
+    static int benchHoverMisses() {
+        return cards.hoverMisses(level, zoom);
+    }
+
     static String benchLevel() {
         return new String[] { "close", "medium", "far", "very far" }[level.target] + " (zoom " + zoom + ")";
     }
@@ -642,8 +646,12 @@ public final class TreeOverlay {
     private static List<Component> drawGraph(GuiGraphics g, Font font, TreeModel model, int mx, int my, long now) {
         var mc = Minecraft.getInstance();
         var pose = g.pose();
-        double wmx = (mx - gx0) / zoom + camX;
-        double wmy = (my - gy0) / zoom + camY;
+        // mx and my are whole GUI pixels, which can be more than a card when zoomed out
+        var window = mc.getWindow();
+        double exactX = mc.mouseHandler.xpos() * window.getGuiScaledWidth() / window.getScreenWidth();
+        double exactY = mc.mouseHandler.ypos() * window.getGuiScaledHeight() / window.getScreenHeight();
+        double wmx = ((Math.floor(exactX) == mx ? exactX : mx + 0.5) - gx0) / zoom + camX;
+        double wmy = ((Math.floor(exactY) == my ? exactY : my + 0.5) - gy0) / zoom + camY;
         boolean mouseInGraph = mx >= gx0 && mx < gx1 && my >= gy0 && my < gy1;
 
         pose.pushPose();
@@ -710,7 +718,7 @@ public final class TreeOverlay {
         // single cards are only looked at where they show details (or without the cache)
         List<Node> visible = details > 0 || !cached ? cards.visible() : List.of();
         Node hoverChip = null;
-        if (!cached && details > 0) for (var n : visible) view(model, font, n);
+        if (!cached && level.texts() > 0) for (var n : visible) view(model, font, n);
         if (details > 0) {
             boolean here = mouseInGraph && level.target == ZoomLevel.CLOSE;
             RenderSystem.setShaderColor(1, 1, 1, details);
@@ -741,26 +749,21 @@ public final class TreeOverlay {
         dev.ae2lattice.dev.Perf.frameLap("icons");
 
         // text
-        if (details > 0) {
-            RenderSystem.setShaderColor(1, 1, 1, details);
+        if (level.texts() > 0) {
+            RenderSystem.setShaderColor(1, 1, 1, level.texts());
             if (cached) {
                 fromCache(() -> cache.drawText(g, shake));
             } else {
-                for (var n : visible) {
-                    pose.pushPose();
-                    pose.translate(nodeX(n, shake) - Math.round(n.x), 0, 0);
-                    nodeText(pose, g.bufferSource(), font, n);
-                    pose.popPose();
-                }
+                for (var n : visible) liveText(g, n, shake, () -> nodeText(pose, g.bufferSource(), font, n));
                 g.flush();
             }
         }
-        if (level.names() > 0) {
-            RenderSystem.setShaderColor(1, 1, 1, level.names());
+        if (details > 0) {
+            RenderSystem.setShaderColor(1, 1, 1, details);
             if (cached) {
-                fromCache(() -> cache.drawNames(g));
+                fromCache(() -> cache.drawStripText(g, shake));
             } else {
-                for (var n : visible) bigName(pose, g.bufferSource(), font, n, pixel);
+                for (var n : visible) liveText(g, n, shake, () -> stripText(pose, g.bufferSource(), font, n));
                 g.flush();
             }
         }
@@ -780,7 +783,7 @@ public final class TreeOverlay {
 
         if (cached) fromCache(() -> cards.drawHighlights(now));
         else cards.drawHighlights(now);
-        if (hover != null && level.target >= ZoomLevel.FAR) cards.drawOutline(hover);
+        if (hover != null && level.target != ZoomLevel.CLOSE) cards.drawOutline(hover);
         dev.ae2lattice.dev.Perf.frameLap("highlights");
         pose.popPose();
         // flyers
@@ -793,6 +796,13 @@ public final class TreeOverlay {
             return null;
         }
         return hover == null ? null : nodeTooltip(model, hover, hover.status);
+    }
+
+    private static void liveText(GuiGraphics g, Node n, float shake, Runnable text) {
+        g.pose().pushPose();
+        g.pose().translate(nodeX(n, shake) - Math.round(n.x), 0, 0);
+        text.run();
+        g.pose().popPose();
     }
 
     static int lineColor(int group) {
@@ -1072,13 +1082,19 @@ public final class TreeOverlay {
         return hover;
     }
 
-    /** All small texts of a card (close view), without the shaking. */
+    /** The card's own texts, without the shaking. */
     static void nodeText(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
             Font font, Node n) {
         int x = Math.round(n.x), y = Math.round(n.y);
         text(pose, buffers, font, n.name, x + 23, y + 4, 1, n.status == Status.DONE ? theme.cardNameDone : theme.cardName);
         text(pose, buffers, font, n.line1, x + 23, y + 14, 0.62f, theme.cardLine);
         if (n.line2 != null) text(pose, buffers, font, n.line2, x + 23, y + 14 + 6.2f, 0.62f, theme.cardLine);
+    }
+
+    /** The texts of the machine strip below the card. */
+    static void stripText(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
+            Font font, Node n) {
+        int x = Math.round(n.x), y = Math.round(n.y);
         if (n.chip != null) {
             float cx = x + 6 + 13, cy = y + TreeModel.NODE_H + 1 + 3;
             text(pose, buffers, font, n.chipName, cx, cy, 0.6f, theme.chipName);
@@ -1086,38 +1102,7 @@ public final class TreeOverlay {
         }
     }
 
-    /**
-     * Medium view: just the name, in Minecraft's normal pixel size however small the card is, so it stays readable.
-     * On two lines if needed.
-     */
-    static void bigName(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,
-            Font font, Node n, float pixel) {
-        if (n.fullName == null) n.fullName = theme.readable(n.key.getDisplayName().getString());
-        float size = 1 / pixel;
-        int k = size > 1.35f ? 2 : 1; // screen pixels per font pixel
-        int room = (int) ((TreeModel.NODE_W - 38) * size / k);
-        String first = n.fullName, second = null;
-        if (font.width(first) > room) {
-            int cut = k == 2 ? -1 : lineBreak(font, first, room);
-            if (cut > 0) second = fitted(font, first.substring(cut + 1), room);
-            first = cut > 0 ? first.substring(0, cut) : fitted(font, first, room);
-        }
-        int lineHeight = 9 * k;
-        float x = Math.round((n.x + 35) * size) * pixel;
-        float top = Math.round((n.y + 18) * size - (second == null ? 1 : 2) * lineHeight / 2f) * pixel;
-        int color = n.status == Status.DONE ? theme.cardNameDone : theme.cardName;
-        text(pose, buffers, font, first, x, top, k * pixel, color);
-        if (second != null) text(pose, buffers, font, second, x, top + lineHeight * pixel, k * pixel, color);
-    }
-
-    /** The last space up to which the text fits, or -1. */
-    private static int lineBreak(Font font, String s, int width) {
-        int best = -1;
-        for (int i = s.indexOf(' '); i > 0 && font.width(s.substring(0, i)) <= width; i = s.indexOf(' ', i + 1)) best = i;
-        return best;
-    }
-
-   private static MachineInfo pendingChip;
+    private static MachineInfo pendingChip;
 
     private record PanelRequest(MachineInfo machine, SnapshotData.PatternState step, boolean forThisStep) {}
 
