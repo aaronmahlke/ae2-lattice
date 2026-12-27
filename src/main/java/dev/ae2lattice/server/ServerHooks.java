@@ -85,7 +85,7 @@ public final class ServerHooks {
         if (server == null) return;
         long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
         tickSubscribers(server);
-        if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.serverTickNs += System.nanoTime() - t0;
+        if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.addServer(System.nanoTime() - t0);
     }
 
     private static void tickSubscribers(net.minecraft.server.MinecraftServer server) {
