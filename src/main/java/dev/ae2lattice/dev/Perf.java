@@ -46,12 +46,30 @@ public final class Perf {
     private static final java.util.Map<String, long[]> FRAME_NS = new java.util.LinkedHashMap<>();
     private static long frameLapAt;
 
+    /** Parts of the current frame that took over 1 ms, to explain a slow one. */
+    private static final StringBuilder LAPS = new StringBuilder();
+    private static long slowLapAt, gcAt;
+
+    private static long gcMs() {
+        long sum = 0;
+        for (var gc : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) sum += gc.getCollectionTime();
+        return sum;
+    }
+
     public static void frameStart() {
+        if (!ON) return;
+        LAPS.setLength(0);
+        gcAt = gcMs();
+        slowLapAt = System.nanoTime();
         if (SECTIONS) frameLapAt = System.nanoTime();
     }
 
     /** Like {@link #lap} for the parts of a frame. Render thread only. */
     public static void frameLap(String name) {
+        if (!ON) return;
+        long at = System.nanoTime();
+        if (at - slowLapAt > 1_000_000) LAPS.append(' ').append(name).append(' ').append((at - slowLapAt) / 100_000 / 10.0);
+        slowLapAt = at;
         if (!SECTIONS) return;
         FRAME_NS.computeIfAbsent(name, k -> new long[1])[0] += System.nanoTime() - frameLapAt;
         frameLapAt = System.nanoTime();
@@ -82,6 +100,7 @@ public final class Perf {
     public static void addOverlay(long ns) {
         overlayNs += ns;
         overlayMaxNs = Math.max(overlayMaxNs, ns);
+        if (ns > 7_000_000) dev.ae2lattice.Lattice.LOG.info("Lattice slow frame: {} ms, garbage collection {} ms, parts over 1 ms:{}", ns / 1e6, gcMs() - gcAt, LAPS);
     }
 
     public static synchronized void reset() {

@@ -51,8 +51,11 @@ public abstract class CraftingCpuLogicMixin {
         return pushed;
     }
 
-    /** AE2 accepted a new job: note how often each step will run. If this can't be hooked, no progress bars are shown. */
-    @Inject(method = "trySubmitJob", at = @At("RETURN"), require = 0)
+    /**
+     * AE2 accepted a new job: note how often each step will run. If this can't be hooked, no progress bars are shown.
+     * The * is for AE2 forks (uelm) with several versions of this method, one calling the other; noting it twice is harmless.
+     */
+    @Inject(method = "trySubmitJob*", at = @At("RETURN"), require = 0)
     private void ae2lattice$observeSubmit(CallbackInfoReturnable<ICraftingSubmitResult> cir) {
         try {
             var result = cir.getReturnValue();
