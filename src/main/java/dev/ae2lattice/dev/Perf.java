@@ -36,6 +36,26 @@ public final class Perf {
         lapAt = System.nanoTime();
     }
 
+    private static final java.util.Map<String, long[]> FRAME_NS = new java.util.LinkedHashMap<>();
+    private static long frameLapAt;
+
+    public static void frameStart() {
+        if (SECTIONS) frameLapAt = System.nanoTime();
+    }
+
+    /** Like {@link #lap} for the parts of a frame. Render thread only. */
+    public static void frameLap(String name) {
+        if (!SECTIONS) return;
+        FRAME_NS.computeIfAbsent(name, k -> new long[1])[0] += System.nanoTime() - frameLapAt;
+        frameLapAt = System.nanoTime();
+    }
+
+    public static String frameSections(double frames) {
+        var sb = new StringBuilder();
+        FRAME_NS.forEach((k, v) -> sb.append(String.format("    %-14s %8.3f ms/frame%n", k, v[0] / 1e6 / frames)));
+        return sb.toString();
+    }
+
     public static String sections(double ticks) {
         var sb = new StringBuilder();
         SECTION_NS.forEach((k, v) -> sb.append(String.format("    %-14s %8.3f ms/tick%n", k, v[0] / 1e6 / ticks)));
@@ -54,6 +74,7 @@ public final class Perf {
         serverTickNs = buildNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
         decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = 0;
         SECTION_NS.values().forEach(v -> v[0] = 0);
+        FRAME_NS.values().forEach(v -> v[0] = 0);
     }
 
     public static synchronized void addDecode(long ns, int bytes) {

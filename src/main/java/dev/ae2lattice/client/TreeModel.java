@@ -82,6 +82,8 @@ public final class TreeModel {
     public boolean layoutChanged;
     /** Goes up with every change; views computed for an older version are stale. */
     long version;
+    /** Goes up when the cards move or are replaced. */
+    long layoutId;
     private long problemVersion = -1;
     private boolean problem;
 
@@ -98,6 +100,7 @@ public final class TreeModel {
 
     void clear() {
         version++;
+        layoutId++;
         hasJob = false;
         jobUid = 0;
         last = null;
@@ -142,6 +145,7 @@ public final class TreeModel {
     // graph
 
     private void rebuild() {
+        layoutId++;
         nodes.clear();
         byPattern.clear();
         edges.clear();

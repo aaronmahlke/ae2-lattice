@@ -12,6 +12,10 @@ public final class ClientInit {
         net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus().addListener(
                 (net.minecraftforge.client.event.RegisterClientTooltipComponentFactoriesEvent e) ->
                         e.register(IconLine.class, IconLine.Client::new));
+        // new textures, models or fonts: forget everything built from the old ones
+        net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus().addListener(
+                (net.minecraftforge.client.event.RegisterClientReloadListenersEvent e) -> e.registerReloadListener(
+                        (net.minecraft.server.packs.resources.ResourceManagerReloadListener) rm -> TreeOverlay.clearCache()));
     }
 
     private ClientInit() {}

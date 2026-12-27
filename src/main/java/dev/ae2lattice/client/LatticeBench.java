@@ -214,7 +214,8 @@ public final class LatticeBench {
                         net.minecraft.client.Screenshot.grab(mc.gameDirectory, "lattice-"
                                 + DevMode.param("label", "run").replaceAll("[^A-Za-z0-9]+", "_") + "-" + phase + ".png",
                                 mc.getMainRenderTarget(), msg -> {});
-                        if (Perf.SECTIONS) out.append(Perf.sections(ticksRun));
+                        if (Perf.SECTIONS) out.append(Perf.sections(ticksRun)).append(Perf.frameSections(Math.max(1, a.length)))
+                                .append("    visible: ").append(TreeOverlay.benchVisible()).append('\n');
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
                     }
@@ -249,8 +250,9 @@ public final class LatticeBench {
     // ---------------------------------------------------------------------------------------------
     // synthetic mode (client drawing only)
 
-    private static final boolean[] FIT = { true, false, true };
-    private static final String[] NAMES = { "zoomed out", "100%", "zoomed out (again)" };
+    private static final boolean[] FIT = { true, false, true, false };
+    private static final boolean[] LIVE = { true, true, false, false };
+    private static final String[] NAMES = { "live zoomed out", "live 100%", "cached zoomed out", "cached 100%" };
     private static final long WARMUP_NS = 2_000_000_000L, MEASURE_NS = 6_000_000_000L;
 
     static final class BenchScreen extends Screen {
@@ -282,6 +284,8 @@ public final class LatticeBench {
                 return;
             }
             TreeOverlay.benchView(FIT[phase]);
+            TreeOverlay.benchNow = 123_456;
+            GraphCache.broken = LIVE[phase];
             phaseStart = System.nanoTime();
             frames = 0;
             Perf.reset();
@@ -301,6 +305,9 @@ public final class LatticeBench {
                 String line = String.format("%-20s tree drawing %7.3f ms/frame%n", NAMES[phase],
                         frames == 0 ? 0 : Perf.overlayNs / 1e6 / frames);
                 out.append(line);
+                var mc = Minecraft.getInstance();
+                net.minecraft.client.Screenshot.grab(mc.gameDirectory, "lattice-pixels-" + DevMode.param("label", "run")
+                        .replaceAll("[^A-Za-z0-9]+", "_") + "-" + phase + ".png", mc.getMainRenderTarget(), msg -> {});
                 next();
             }
         }

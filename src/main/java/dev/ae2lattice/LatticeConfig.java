@@ -9,6 +9,7 @@ public final class LatticeConfig {
     public static final ForgeConfigSpec.EnumValue<DefaultView> DEFAULT_VIEW;
     public static final ForgeConfigSpec.BooleanValue LAST_VIEW_TREE;
     public static final ForgeConfigSpec.BooleanValue ANIMATIONS;
+    public static final ForgeConfigSpec.BooleanValue CACHED_RENDERING;
     public static final ForgeConfigSpec.BooleanValue CELEBRATE;
     public static final ForgeConfigSpec.BooleanValue CELEBRATE_SOUND;
     public static final ForgeConfigSpec.IntValue HIGHLIGHT_SECONDS;
@@ -27,6 +28,9 @@ public final class LatticeConfig {
                 .define("lastViewWasTree", true);
         ANIMATIONS = c.comment("Show items travelling between steps.")
                 .define("animations", true);
+        CACHED_RENDERING = c.comment("Keep the tree's icons, lines and text on the graphics card instead of drawing them anew every frame.",
+                        "Much faster for big jobs. Turn off if icons or text look wrong with another rendering mod.")
+                .define("cachedRendering", true);
         CELEBRATE = c.comment("Short celebration (spinning item + confetti) when a job finishes while you watch.")
                 .define("celebrate", true);
         CELEBRATE_SOUND = c.comment("Play a sound with the celebration.")

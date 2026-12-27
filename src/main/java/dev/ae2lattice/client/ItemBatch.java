@@ -96,25 +96,33 @@ final class ItemBatch {
         for (int i = 0; i < size; i++) {
             var e = entries.get(i);
             if (e.model.usesBlockLight() != blockLight) continue;
-            pose.pushPose();
-            pose.translate(e.x, e.y, e.z);
-            pose.scale(e.scale, e.scale, 1);
-            // from here on exactly what GuiGraphics.renderItem does
-            pose.translate(8, 8, 150);
-            pose.mulPoseMatrix(new Matrix4f().scaling(1, -1, 1));
-            pose.scale(16, 16, 16);
-            mc.getItemRenderer().render(e.stack, ItemDisplayContext.GUI, false, pose, buffers, 15728880,
-                    OverlayTexture.NO_OVERLAY, e.model);
-            pose.popPose();
+            renderIcon(mc, pose, buffers, e.stack, e.model, e.x, e.y, e.z, e.scale);
         }
         buffers.endBatch();
+    }
+
+    /** Exactly what GuiGraphics.renderItem(stack, 0, 0) does after translate(x, y, z) and scale(scale), minus the flush. */
+    static void renderIcon(Minecraft mc, com.mojang.blaze3d.vertex.PoseStack pose, MultiBufferSource buffers, ItemStack stack,
+            BakedModel model, float x, float y, float z, float scale) {
+        pose.pushPose();
+        pose.translate(x, y, z);
+        pose.scale(scale, scale, 1);
+        pose.translate(8, 8, 150);
+        pose.mulPoseMatrix(new Matrix4f().scaling(1, -1, 1));
+        pose.scale(16, 16, 16);
+        mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose, buffers, 15728880,
+                OverlayTexture.NO_OVERLAY, model);
+        pose.popPose();
+    }
+
+    static boolean hasDecorations(ItemStack stack) {
+        return stack.isBarVisible() || ItemDecoratorHandler.of(stack) != ItemDecoratorHandler.of(ItemStack.EMPTY);
     }
 
     /** Durability/charge bars, cooldown and other mods' item overlays - only for the few items that have any. */
     private static void decorations(GuiGraphics g, Minecraft mc, Entry e) {
         boolean cooldown = mc.player != null && mc.player.getCooldowns().isOnCooldown(e.stack.getItem());
-        if (!cooldown && !e.stack.isBarVisible()
-                && ItemDecoratorHandler.of(e.stack) == ItemDecoratorHandler.of(ItemStack.EMPTY)) return;
+        if (!cooldown && !hasDecorations(e.stack)) return;
         var pose = g.pose();
         pose.pushPose();
         pose.translate(e.x, e.y, e.z);
