@@ -165,7 +165,7 @@ public final class TreeOverlay {
         Node hub = null;
         for (var n : ClientState.MODEL.nodes) if (hub == null || n.in.size() > hub.in.size()) hub = n;
         if (hub == null) return;
-        zoom = 0.8f;
+        zoom = 0.6f;
         camX = hub.x - (gx1 - gx0) / zoom * 0.6f;
         camY = hub.y - (gy1 - gy0) / zoom / 2;
     }

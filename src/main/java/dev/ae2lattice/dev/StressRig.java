@@ -75,6 +75,9 @@ public final class StressRig {
 
     private static final boolean CHAOS = DevMode.param("mode", "").equals("chaos");
 
+    /** Bench marker hub=N: three steps per layer get N inputs each. */
+    private static final int HUB = DevMode.intParam("hub", 0);
+
     private static Rig rig;
 
     private record Pat(List<GenericStack> in, List<GenericStack> out) {}
@@ -200,12 +203,13 @@ public final class StressRig {
             if (next != null) {
                 for (int child : next) {
                     int parent = cur.get(rnd.nextInt(cur.size()));
+                    if (HUB > 0 && k >= 8 && child - next.get(0) < 3 * HUB) parent = cur.get((child - next.get(0)) / HUB);
                     if (CHAOS && k == 8 && child - next.get(0) < 90) parent = cur.get(0); // one step with lots of inputs
                     addInput(inputs.get(parent), keys.get(child), 1 + rnd.nextInt(2));
                 }
                 for (int parent : cur) {
                     // AE2 plans every shared branch separately, which explodes on huge jobs: no shared steps there
-                    int extra = r.steps > 5000 ? 0 : rnd.nextInt(3);
+                    int extra = r.steps > 5000 || HUB > 0 ? 0 : rnd.nextInt(3);
                     for (int j = 0; j < extra; j++) {
                         addInput(inputs.get(parent), keys.get(next.get(rnd.nextInt(next.size()))), 1 + rnd.nextInt(2));
                     }

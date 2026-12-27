@@ -10,6 +10,13 @@ public final class Perf {
     // ---- server thread
     /** Time spent in Lattice's per-tick server work (snapshot build + packet encode + send). */
     public static long serverTickNs;
+    /** The longest single tick. */
+    public static long serverMaxNs;
+
+    public static void addServer(long ns) {
+        serverTickNs += ns;
+        serverMaxNs = Math.max(serverMaxNs, ns);
+    }
     /** Part of serverTickNs spent building snapshots (the rest is encoding + sending). */
     public static long buildNs;
     /** Time spent in Lattice's AE2 hooks (push / return / finish observers). */
@@ -71,6 +78,7 @@ public final class Perf {
     public static long overlayNs;
 
     public static synchronized void reset() {
+        serverMaxNs = 0;
         serverTickNs = buildNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
         decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = 0;
         SECTION_NS.values().forEach(v -> v[0] = 0);

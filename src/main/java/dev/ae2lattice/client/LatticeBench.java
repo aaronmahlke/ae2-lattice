@@ -133,7 +133,7 @@ public final class LatticeBench {
     // world mode
 
     static final class WorldBench {
-        private static final String[] NAMES = { "grid view (tree closed)", "tree, fit all", "tree, 100%", "tree, 100% panning" };
+        private static final String[] NAMES = { "grid view (tree closed)", "tree, fit all", "tree, 100%", "tree, 100% panning", "tree, at the biggest step" };
         private static final long WARM_NS = 4_000_000_000L;
         private static final long MEASURE_NS = (long) (DevMode.intParam("seconds", 15) * 1e9);
         private static int state, ticks, phase = -1, lastCount = -1, stableTicks;
@@ -224,6 +224,8 @@ public final class LatticeBench {
                                 mc.getMainRenderTarget(), msg -> {});
                         if (Perf.SECTIONS) out.append(Perf.sections(ticksRun)).append(Perf.frameSections(Math.max(1, a.length)))
                                 .append("    visible: ").append(TreeOverlay.benchVisible()).append('\n');
+                        out.append(String.format("      worst single server tick: %.1f ms%n", Perf.serverMaxNs / 1e6));
+                        net.minecraft.client.Screenshot.grab(mc.gameDirectory, "lattice-view-" + DevMode.param("side", "x") + "-" + phase + ".png", mc.getMainRenderTarget(), msg -> {});
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
                     }
@@ -238,7 +240,30 @@ public final class LatticeBench {
                     write("video done: " + DevMode.param("video", "") + "\n");
                     finish();
                 }
+                case 5 -> opening();
                 default -> {}
+            }
+        }
+
+        private static int openTick;
+
+        /** Closes and opens the tree five times: how bad is the hitch? */
+        private static void opening() {
+            int c = openTick++ % 80;
+            if (c == 0) TreeOverlay.benchTree(false);
+            if (c == 39) {
+                Perf.reset();
+                Frames.start();
+                TreeOverlay.benchTree(true);
+            }
+            if (c == 79) {
+                var a = Frames.stop();
+                out.append(String.format("opening the tree: worst frame %.1f ms, worst server tick %.1f ms%n", Frames.pct(a, 1.0), Perf.serverMaxNs / 1e6));
+                if (openTick >= 400) {
+                    state = 6;
+                    write(out.toString());
+                    finish();
+                }
             }
         }
 
@@ -247,13 +272,13 @@ public final class LatticeBench {
             measuring = false;
             phaseStart = System.nanoTime();
             if (phase >= NAMES.length) {
-                write(out.toString());
-                finish();
+                state = 5;
                 return;
             }
             TreeOverlay.benchTree(phase != 0);
             TreeOverlay.benchPan = phase == 3;
             if (phase >= 1) TreeOverlay.benchView(phase == 1);
+            if (phase == 4) TreeOverlay.benchHub();
         }
 
         private static void finish() {
