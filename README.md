@@ -46,7 +46,7 @@ reported when joining. In singleplayer, just install it on the client.
 
 ## Config
 
-- `config/ae2lattice-client.toml`: default view, animations, celebration (+ sound), highlight duration
+- `config/ae2lattice-client.toml`: default view, light or dark theme, animations, celebration (+ sound), highlight duration
 - `<world>/serverconfig/ae2lattice-server.toml`: how often open tree views are updated
 
 ## Building

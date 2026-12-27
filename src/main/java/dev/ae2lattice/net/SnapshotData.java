@@ -19,15 +19,17 @@ import net.minecraftforge.fluids.FluidStack;
  */
 public final class SnapshotData {
 
-    public record PatternInfo(int id, List<GenericStack> outputs, List<GenericStack> inputs) {
+    /** @param totalRuns how often the job runs this step altogether, 0 if we don't know (then no progress is shown) */
+    public record PatternInfo(int id, List<GenericStack> outputs, List<GenericStack> inputs, long totalRuns) {
         void write(FriendlyByteBuf b) {
             b.writeVarInt(id);
             writeStacks(b, outputs);
             writeStacks(b, inputs);
+            b.writeVarLong(totalRuns);
         }
 
         static PatternInfo read(FriendlyByteBuf b) {
-            return new PatternInfo(b.readVarInt(), readStacks(b), readStacks(b));
+            return new PatternInfo(b.readVarInt(), readStacks(b), readStacks(b), b.readVarLong());
         }
 
         @Nullable
@@ -221,16 +223,22 @@ public final class SnapshotData {
         }
     }
 
-    public record KeyState(AEKey key, long stored, long active, long pending) {
+    /** @param missing what the job was started without and still waits for (only some AE2 forks can do that) */
+    public record KeyState(AEKey key, long stored, long active, long pending, long missing) {
+        public KeyState(AEKey key, long stored, long active, long pending) {
+            this(key, stored, active, pending, 0);
+        }
+
         void write(FriendlyByteBuf b) {
             AEKey.writeKey(b, key);
             b.writeVarLong(stored);
             b.writeVarLong(active);
             b.writeVarLong(pending);
+            b.writeVarLong(missing);
         }
 
         static KeyState read(FriendlyByteBuf b) {
-            return new KeyState(AEKey.readKey(b), b.readVarLong(), b.readVarLong(), b.readVarLong());
+            return new KeyState(AEKey.readKey(b), b.readVarLong(), b.readVarLong(), b.readVarLong(), b.readVarLong());
         }
     }
 
@@ -268,6 +276,34 @@ public final class SnapshotData {
     public List<PatternState> states = new ArrayList<>();
     public List<KeyState> keys = new ArrayList<>();
     public List<Event> events = new ArrayList<>();
+
+    /** true = {@link #states}, {@link #keys} only hold what changed, see {@link SnapshotDelta}. */
+    public boolean delta;
+    /** true = {@link #structure} adds to what the client has (a huge job sent in several packets). */
+    public boolean moreStructure;
+    /** For deltas: server ticks since the previous snapshot. */
+    public int ticks;
+    /** For deltas: items that are no longer part of the job. */
+    public List<AEKey> removedKeys = new ArrayList<>();
+    /** Server only, not sent: the viewer just switched to this job, so it needs everything. */
+    public boolean newView;
+
+    /** Everything except states and keys. */
+    SnapshotData copyHeader() {
+        var d = new SnapshotData();
+        d.hasJob = hasJob;
+        d.jobUid = jobUid;
+        d.structureVersion = structureVersion;
+        d.finalOutput = finalOutput;
+        d.remainingAmount = remainingAmount;
+        d.elapsedNanos = elapsedNanos;
+        d.startItems = startItems;
+        d.remainingItems = remainingItems;
+        d.suspended = suspended;
+        d.structure = structure;
+        d.events = events;
+        return d;
+    }
 
     public static final byte EMPTY_NO_CPU = 1, EMPTY_NO_JOB = 2;
     /** Why there is no job (only meaningful when hasJob == false). */
@@ -315,8 +351,15 @@ public final class SnapshotData {
         b.writeBoolean(suspended);
         b.writeBoolean(structure != null);
         if (structure != null) {
+            b.writeBoolean(moreStructure);
             b.writeVarInt(structure.size());
             for (var p : structure) p.write(b);
+        }
+        b.writeBoolean(delta);
+        if (delta) {
+            b.writeVarInt(ticks);
+            b.writeVarInt(removedKeys.size());
+            for (var k : removedKeys) AEKey.writeKey(b, k);
         }
         b.writeVarInt(states.size());
         for (var s : states) s.write(b);
@@ -354,9 +397,16 @@ public final class SnapshotData {
         d.remainingItems = b.readVarLong();
         d.suspended = b.readBoolean();
         if (b.readBoolean()) {
+            d.moreStructure = b.readBoolean();
             int n = b.readVarInt();
             d.structure = new ArrayList<>(n);
             for (int i = 0; i < n; i++) d.structure.add(PatternInfo.read(b));
+        }
+        d.delta = b.readBoolean();
+        if (d.delta) {
+            d.ticks = b.readVarInt();
+            int removed = b.readVarInt();
+            for (int i = 0; i < removed; i++) d.removedKeys.add(AEKey.readKey(b));
         }
         int n = b.readVarInt();
         for (int i = 0; i < n; i++) d.states.add(PatternState.read(b));

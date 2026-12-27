@@ -34,9 +34,36 @@ public final class TreeModel {
         public long pulseUntil;
         public boolean critical;
 
+        // what the card shows, filled in by TreeOverlay.view() once per server update
+        long viewVersion = -1;
+        long statusVersion = -1, linesVersion = -1;
+        /** which kind of lines lead here, see GraphCache.lineGroup() */
+        int lines;
+        Status status;
+        @Nullable
+        PatternState state;
+        String name, line1, line2, chipName, chipStatus;
+        /** 0 = unknown */
+        long totalRuns;
+        long perRun = 1;
+
+        // a change of status being faded in, see Cards
+        boolean fading;
+        int fadeFrom;
+        long fadeStart;
+        @Nullable
+        Cards.Chunk chunk;
+        /** the item to draw; empty for fluids etc. */
+        final net.minecraft.world.item.ItemStack icon;
+        @Nullable
+        SnapshotData.MachineInfo chip;
+        boolean chipJam, chipHere;
+        int chipStatusX;
+
         Node(AEKey key, int patternId) {
             this.key = key;
             this.patternId = patternId;
+            this.icon = key instanceof appeng.api.stacks.AEItemKey ik ? ik.toStack() : net.minecraft.world.item.ItemStack.EMPTY;
         }
 
         public boolean isLeaf() {
@@ -49,6 +76,13 @@ public final class TreeModel {
         public final AEKey key;
         public long perRun;
         public boolean critical;
+
+        // cached by TreeOverlay
+        int[][] path;
+        /** where the line leaves / arrives, as a share of the card's height */
+        float outPort, inPort;
+        String label;
+        long labelNeed;
 
         Edge(Node from, Node to, AEKey key, long perRun) {
             this.from = from;
@@ -63,7 +97,15 @@ public final class TreeModel {
     @Nullable
     public SnapshotData last;
     public long lastUpdateMs;
+    /** When the steps were last (re)built. */
+    long structureMs;
     public boolean layoutChanged;
+    /** Goes up with every change; views computed for an older version are stale. */
+    long version;
+    /** Goes up when the cards move or are replaced. */
+    long layoutId;
+    private long problemVersion = -1;
+    private boolean problem;
 
     public final Map<Integer, PatternInfo> patterns = new LinkedHashMap<>();
     public final Map<Integer, PatternState> states = new HashMap<>();
@@ -77,6 +119,8 @@ public final class TreeModel {
     public float minX, minY, maxX, maxY;
 
     void clear() {
+        version++;
+        layoutId++;
         hasJob = false;
         jobUid = 0;
         last = null;
@@ -89,6 +133,13 @@ public final class TreeModel {
         root = null;
     }
 
+    /** The theme changed: texts kept on cards and lines contain its formatting codes, so make them again. */
+    void forgetTexts() {
+        version++;
+        for (var n : nodes) n.name = null;
+        for (var e : edges) e.label = null;
+    }
+
     /** @return true if this is a new job (camera should re-fit) */
     boolean apply(SnapshotData d, long nowMs) {
         if (!d.hasJob) {
@@ -96,6 +147,8 @@ public final class TreeModel {
             clear();
             return had;
         }
+        // changes for a job we don't have (we just switched CPUs): the complete snapshot is on its way
+        if (d.delta && d.jobUid != jobUid) return false;
         boolean newJob = d.jobUid != jobUid;
         if (newJob) {
             clear();
@@ -104,16 +157,15 @@ public final class TreeModel {
         hasJob = true;
         last = d;
         lastUpdateMs = nowMs;
+        version++;
         if (d.structure != null) {
-            patterns.clear();
+            if (!d.moreStructure) patterns.clear();
             for (var p : d.structure) patterns.put(p.id(), p);
             rebuild();
+            structureMs = nowMs;
             layoutChanged = true;
         }
-        states.clear();
-        for (var s : d.states) states.put(s.id(), s);
-        keys.clear();
-        for (var k : d.keys) keys.put(k.key(), k);
+        dev.ae2lattice.net.SnapshotDelta.apply(d, states, keys);
         return newJob;
     }
 
@@ -121,6 +173,7 @@ public final class TreeModel {
     // graph
 
     private void rebuild() {
+        layoutId++;
         nodes.clear();
         byPattern.clear();
         edges.clear();
@@ -131,6 +184,8 @@ public final class TreeModel {
             var po = p.primaryOutput();
             if (po == null) continue;
             var n = new Node(po.what(), p.id());
+            n.totalRuns = p.totalRuns();
+            n.perRun = Math.max(1, po.amount());
             nodes.add(n);
             byPattern.put(p.id(), n);
             producer.putIfAbsent(po.what(), n);
@@ -257,8 +312,30 @@ public final class TreeModel {
     // ---------------------------------------------------------------------------------------------
     // status helpers
 
+    /** {@link #status}, computed once per server update. */
+    Status statusNow(Node n) {
+        if (n.statusVersion != version) {
+            n.statusVersion = version;
+            n.status = status(n);
+        }
+        return n.status;
+    }
+
+    /**
+     * Runs of this step that are completely done: neither left to hand out nor out in a machine. -1 if we don't know how
+     * many there are in total. If several steps make the same item, AE2 doesn't say whose items are still out, so they
+     * count against each of them: never more than what is really finished.
+     */
+    long finishedRuns(Node n) {
+        var s = n.totalRuns <= 0 ? null : state(n);
+        if (s == null) return -1;
+        long out = s.inMachines() <= 0 ? 0 : (s.inMachines() - 1) / n.perRun + 1;
+        return Math.max(0, Math.min(n.totalRuns, n.totalRuns - s.remainingRuns() - out));
+    }
+
     public Status status(Node n) {
         var ks = keys.get(n.key);
+        if (ks != null && ks.missing() > 0) return Status.STALLED;
         if (n.isLeaf()) {
             if (n == root && last != null && last.remainingAmount > 0) return Status.SCHEDULED;
             if (ks != null && ks.active() > 0) return Status.CRAFTING;
@@ -328,8 +405,26 @@ public final class TreeModel {
         return s != null && (s.inMachines() > 0 || s.remainingRuns() > 0) && s.problem() != null;
     }
 
+    /** Was the job started without items it still waits for? */
+    public boolean anyMissing() {
+        if (missingVersion != version) {
+            missingVersion = version;
+            missing = false;
+            for (var ks : keys.values()) if (ks.missing() > 0) missing = true;
+        }
+        return missing;
+    }
+
+    private long missingVersion = -1;
+    private boolean missing;
+
+    /** Does a machine report a problem? */
     public boolean anyProblem() {
-        for (var s : states.values()) if (hasProblem(s)) return true;
-        return false;
+        if (problemVersion != version) {
+            problemVersion = version;
+            problem = false;
+            for (var s : states.values()) if (hasProblem(s)) problem = true;
+        }
+        return problem;
     }
 }

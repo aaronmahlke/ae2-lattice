@@ -30,12 +30,20 @@ public final class PatternTrack {
     long lastScanTick = Long.MIN_VALUE / 2;
     /** Last time output came back (or when the current wait started). Measured, not estimated. */
     long lastOutputTick;
+    /** How often the job runs this step altogether; 0 = unknown, see JobTrack.total(). */
+    long totalRuns;
+    /** Runs we saw being handed out. Only for the developer check of {@link #totalRuns}. */
+    long pushes;
 
     static final class InFlight {
+        final PatternTrack owner;
         final long tick;
+        /** no longer counted (see SnapshotBuilder), but may still sit in JobTrack's queues */
+        boolean dropped;
         final Map<AEKey, Long> remaining = new HashMap<>();
 
-        InFlight(long tick) {
+        InFlight(PatternTrack owner, long tick) {
+            this.owner = owner;
             this.tick = tick;
         }
 
@@ -74,15 +82,34 @@ public final class PatternTrack {
         return false;
     }
 
-    void pushed(long now) {
-        var f = new InFlight(now);
+    InFlight pushed(long now) {
+        var f = new InFlight(this, now);
         for (GenericStack o : details.getOutputs()) {
             if (o != null) f.remaining.merge(o.what(), o.amount(), Long::sum);
         }
         inflight.addLast(f);
-        while (inflight.size() > 4096) inflight.pollFirst();
+        while (inflight.size() > 4096) inflight.pollFirst().dropped = true;
+        return f;
     }
 
+    void dropInflight() {
+        for (var f : inflight) f.dropped = true;
+        inflight.clear();
+    }
+
+    // positions of this step's outputs in JobTrack.keys
+    int[] outputKeys;
+    long[] outputAmounts;
+
+    /** What the last push did, so pushing the same step to the same place again costs nothing. */
+    private Object lastTargets, lastProvider;
+
+    void pushedTo(java.util.List<MachineResolver.Target> targets, ICraftingProvider provider) {
+        if (lastTargets == targets && lastProvider == provider) return;
+        for (var t : targets) addMachine(t, provider, true);
+        lastTargets = targets;
+        lastProvider = provider;
+    }
     void returned(long now) {
         lastOutputTick = now;
     }

@@ -73,6 +73,8 @@ final class InventoryReader {
         if (level == null || !level.isLoaded(pos)) return List.of();
         BlockEntity be = level.getBlockEntity(pos);
         if (be == null) return List.of();
+        // a pattern provider shown instead of a machine: its return slots say nothing about the step
+        if (NetworkBlocks.isNetworkBlock(be)) return List.of();
         try {
             if (be instanceof AbstractFurnaceBlockEntity f) {
                 var in = new Builder("in");

@@ -3,6 +3,7 @@ package dev.ae2lattice.mixin;
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
+import appeng.api.networking.crafting.ICraftingSubmitResult;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.execution.CraftingCpuLogic;
@@ -36,13 +37,32 @@ public abstract class CraftingCpuLogicMixin {
     private boolean ae2lattice$observePush(ICraftingProvider provider, IPatternDetails details, KeyCounter[] inputs) {
         boolean pushed = provider.pushPattern(details, inputs);
         if (pushed) {
+            long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
             try {
                 LatticeTracker.onPush(cluster, details, provider);
             } catch (Throwable t) {
                 Lattice.LOG.debug("Lattice: failed to record push", t);
             }
+            if (dev.ae2lattice.dev.Perf.ON) {
+                dev.ae2lattice.dev.Perf.hookNs += System.nanoTime() - t0;
+                dev.ae2lattice.dev.Perf.hookCalls++;
+            }
         }
         return pushed;
+    }
+
+    /**
+     * AE2 accepted a new job: note how often each step will run. If this can't be hooked, no progress bars are shown.
+     * The * is for AE2 forks (uelm) with several versions of this method, one calling the other; noting it twice is harmless.
+     */
+    @Inject(method = "trySubmitJob*", at = @At("RETURN"), require = 0)
+    private void ae2lattice$observeSubmit(CallbackInfoReturnable<ICraftingSubmitResult> cir) {
+        try {
+            var result = cir.getReturnValue();
+            if (job != null && result != null && result.successful()) LatticeTracker.onSubmit(cluster);
+        } catch (Throwable t) {
+            Lattice.LOG.debug("Lattice: failed to record a new job", t);
+        }
     }
 
     /** AE2 is finishing the job (success = crafted everything, false = cancelled). Just take a note. */
@@ -64,6 +84,7 @@ public abstract class CraftingCpuLogicMixin {
         if (mode != Actionable.MODULATE || what == null || job == null || amount <= 0) {
             return;
         }
+        long t0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
         try {
             long waiting = ((ExecutingCraftingJobAccessor) job).ae2lattice$getWaitingFor()
                     .extract(what, amount, Actionable.SIMULATE);
@@ -72,6 +93,10 @@ public abstract class CraftingCpuLogicMixin {
             }
         } catch (Throwable t) {
             Lattice.LOG.debug("Lattice: failed to record return", t);
+        }
+        if (dev.ae2lattice.dev.Perf.ON) {
+            dev.ae2lattice.dev.Perf.hookNs += System.nanoTime() - t0;
+            dev.ae2lattice.dev.Perf.hookCalls++;
         }
     }
 }
