@@ -34,6 +34,17 @@ public final class TreeModel {
         public long pulseUntil;
         public boolean critical;
 
+        // what the card shows, filled in by TreeOverlay.view() once per server update
+        long viewVersion = -1;
+        Status status;
+        @Nullable
+        PatternState state;
+        String name, line1, line2, chipName, chipStatus;
+        @Nullable
+        SnapshotData.MachineInfo chip;
+        boolean chipJam, chipHere;
+        int chipStatusX;
+
         Node(AEKey key, int patternId) {
             this.key = key;
             this.patternId = patternId;
@@ -50,6 +61,11 @@ public final class TreeModel {
         public long perRun;
         public boolean critical;
 
+        // cached by TreeOverlay
+        int[][] path;
+        String label;
+        long labelNeed;
+
         Edge(Node from, Node to, AEKey key, long perRun) {
             this.from = from;
             this.to = to;
@@ -64,6 +80,10 @@ public final class TreeModel {
     public SnapshotData last;
     public long lastUpdateMs;
     public boolean layoutChanged;
+    /** Goes up with every change; views computed for an older version are stale. */
+    long version;
+    private long problemVersion = -1;
+    private boolean problem;
 
     public final Map<Integer, PatternInfo> patterns = new LinkedHashMap<>();
     public final Map<Integer, PatternState> states = new HashMap<>();
@@ -77,6 +97,7 @@ public final class TreeModel {
     public float minX, minY, maxX, maxY;
 
     void clear() {
+        version++;
         hasJob = false;
         jobUid = 0;
         last = null;
@@ -106,6 +127,7 @@ public final class TreeModel {
         hasJob = true;
         last = d;
         lastUpdateMs = nowMs;
+        version++;
         if (d.structure != null) {
             patterns.clear();
             for (var p : d.structure) patterns.put(p.id(), p);
@@ -328,7 +350,11 @@ public final class TreeModel {
     }
 
     public boolean anyProblem() {
-        for (var s : states.values()) if (hasProblem(s)) return true;
-        return false;
+        if (problemVersion != version) {
+            problemVersion = version;
+            problem = false;
+            for (var s : states.values()) if (hasProblem(s)) problem = true;
+        }
+        return problem;
     }
 }

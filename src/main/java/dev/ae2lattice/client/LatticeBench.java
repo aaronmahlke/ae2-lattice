@@ -210,6 +210,10 @@ public final class LatticeBench {
                                 Perf.serverTickNs / 1e6 / ticksRun, Perf.buildNs / 1e6 / ticksRun,
                                 Perf.encodeNs / 1e6 / ticksRun, Perf.hookNs / 1e6 / ticksRun,
                                 Perf.packetsSent == 0 ? 0 : Perf.bytesSent / 1024.0 / Perf.packetsSent));
+                        // to compare the picture before/after a change
+                        net.minecraft.client.Screenshot.grab(mc.gameDirectory, "lattice-"
+                                + DevMode.param("label", "run").replaceAll("[^A-Za-z0-9]+", "_") + "-" + phase + ".png",
+                                mc.getMainRenderTarget(), msg -> {});
                         if (Perf.SECTIONS) out.append(Perf.sections(ticksRun));
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
