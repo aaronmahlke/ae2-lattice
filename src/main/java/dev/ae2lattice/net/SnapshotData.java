@@ -19,15 +19,17 @@ import net.minecraftforge.fluids.FluidStack;
  */
 public final class SnapshotData {
 
-    public record PatternInfo(int id, List<GenericStack> outputs, List<GenericStack> inputs) {
+    /** @param totalRuns how often the job runs this step altogether, 0 if we don't know (then no progress is shown) */
+    public record PatternInfo(int id, List<GenericStack> outputs, List<GenericStack> inputs, long totalRuns) {
         void write(FriendlyByteBuf b) {
             b.writeVarInt(id);
             writeStacks(b, outputs);
             writeStacks(b, inputs);
+            b.writeVarLong(totalRuns);
         }
 
         static PatternInfo read(FriendlyByteBuf b) {
-            return new PatternInfo(b.readVarInt(), readStacks(b), readStacks(b));
+            return new PatternInfo(b.readVarInt(), readStacks(b), readStacks(b), b.readVarLong());
         }
 
         @Nullable

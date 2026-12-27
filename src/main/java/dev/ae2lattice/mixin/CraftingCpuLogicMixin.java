@@ -3,6 +3,7 @@ package dev.ae2lattice.mixin;
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
+import appeng.api.networking.crafting.ICraftingSubmitResult;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.execution.CraftingCpuLogic;
@@ -48,6 +49,17 @@ public abstract class CraftingCpuLogicMixin {
             }
         }
         return pushed;
+    }
+
+    /** AE2 accepted a new job: note how often each step will run. If this can't be hooked, no progress bars are shown. */
+    @Inject(method = "trySubmitJob", at = @At("RETURN"), require = 0)
+    private void ae2lattice$observeSubmit(CallbackInfoReturnable<ICraftingSubmitResult> cir) {
+        try {
+            var result = cir.getReturnValue();
+            if (job != null && result != null && result.successful()) LatticeTracker.onSubmit(cluster);
+        } catch (Throwable t) {
+            Lattice.LOG.debug("Lattice: failed to record a new job", t);
+        }
     }
 
     /** AE2 is finishing the job (success = crafted everything, false = cancelled). Just take a note. */

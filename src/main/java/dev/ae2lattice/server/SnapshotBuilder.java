@@ -98,6 +98,7 @@ final class SnapshotBuilder {
             var tp = tasks.get(pt.details);
             long remainingRuns = tp == null ? 0 : ((TaskProgressAccessor) tp).ae2lattice$getValue();
 
+            if (VERIFY && pt.totalRuns != 0 && pt.totalRuns != remainingRuns + pt.pushes) wrongTotals++;
             if (remainingRuns != 0) {
                 for (int i = 0; i < pt.outputKeys.length; i++) pending[pt.outputKeys[i]] += pt.outputAmounts[i] * remainingRuns;
             }
@@ -193,6 +194,8 @@ final class SnapshotBuilder {
     static final boolean VERIFY = dev.ae2lattice.dev.DevMode.ENABLED
             && dev.ae2lattice.dev.DevMode.intParam("verify", 0) != 0;
     private static long verified, mismatched;
+    /** Steps whose total isn't what is left plus what we saw being handed out. */
+    static long wrongTotals;
 
     private static void verifyPending(appeng.crafting.execution.CraftingCpuLogic logic, SnapshotData d) {
         for (var k : d.keys) {
@@ -253,7 +256,7 @@ final class SnapshotBuilder {
             if (poss.length == 0) continue;
             ins.add(new GenericStack(poss[0].what(), poss[0].amount() * in.getMultiplier()));
         }
-        return new PatternInfo(pt.id, outs, ins);
+        return new PatternInfo(pt.id, outs, ins, pt.totalRuns);
     }
 
     /**

@@ -143,10 +143,12 @@ public final class ServerHooks {
     }
 
     public static String devVerifyResult() {
-        return devChecked + " values compared for two viewers, " + (devWrong ? "SOME WRONG (see log)" : "0 wrong");
+        return devChecked + " values compared for two viewers, " + (devWrong ? "SOME WRONG (see log)" : "0 wrong")
+                + ", total runs of a step: " + SnapshotBuilder.wrongTotals + " wrong";
     }
 
-    public static String devCompare(UUID player, boolean hasJob, long job, int patterns,
+    public static String devCompare(UUID player, boolean hasJob, long job,
+            Map<Integer, dev.ae2lattice.net.SnapshotData.PatternInfo> patterns,
             Map<Integer, dev.ae2lattice.net.SnapshotData.PatternState> states,
             Map<appeng.api.stacks.AEKey, dev.ae2lattice.net.SnapshotData.KeyState> keys) {
         var sub = SUBS.get(player);

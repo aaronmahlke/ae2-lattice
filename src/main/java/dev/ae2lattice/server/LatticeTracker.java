@@ -11,6 +11,8 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import dev.ae2lattice.mixin.CraftingCpuLogicAccessor;
+import dev.ae2lattice.mixin.ExecutingCraftingJobAccessor;
+import dev.ae2lattice.mixin.TaskProgressAccessor;
 
 /** Entry point for the mixin hooks. Server thread only. */
 public final class LatticeTracker {
@@ -29,6 +31,16 @@ public final class LatticeTracker {
             TRACKS.put(cpu, jt);
         }
         return jt;
+    }
+
+    /** AE2 just accepted a new job and hasn't handed out anything yet: the only moment its total runs are known. */
+    public static void onSubmit(CraftingCPUCluster cpu) {
+        var jt = get(cpu);
+        var job = jt == null ? null : (ExecutingCraftingJobAccessor) (Object) jt.job.get();
+        if (job == null) return;
+        for (var e : job.ae2lattice$getTasks().entrySet()) {
+            jt.total(e.getKey(), ((TaskProgressAccessor) e.getValue()).ae2lattice$getValue());
+        }
     }
 
     public static void onPush(CraftingCPUCluster cpu, IPatternDetails details, ICraftingProvider provider) {

@@ -393,7 +393,7 @@ public final class LatticeBench {
                     var in = r == perRank.length - 1 ? prev.get(j) : prev.get(rnd.nextInt(prev.size()));
                     if (ins.stream().noneMatch(s -> s.what().equals(in))) ins.add(new GenericStack(in, 1 + rnd.nextInt(16)));
                 }
-                d.structure.add(new SnapshotData.PatternInfo(id, List.of(new GenericStack(outKey, 1)), ins));
+                d.structure.add(new SnapshotData.PatternInfo(id, List.of(new GenericStack(outKey, 1)), ins, id % 7 == 0 ? 0 : 10 + id % 5));
                 boolean busy = rnd.nextInt(3) == 0;
                 var m = new SnapshotData.MachineInfo(new BlockPos(id, 64, 0), Level.OVERWORLD.location(),
                         new ItemStack(Items.BLAST_FURNACE), Component.literal("Electric Blast Furnace EBF"),

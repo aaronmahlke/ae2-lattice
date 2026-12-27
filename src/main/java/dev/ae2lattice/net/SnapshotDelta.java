@@ -14,6 +14,7 @@ import dev.ae2lattice.net.SnapshotData.InvGroup;
 import dev.ae2lattice.net.SnapshotData.KeyState;
 import dev.ae2lattice.net.SnapshotData.MachineInfo;
 import dev.ae2lattice.net.SnapshotData.MachineState;
+import dev.ae2lattice.net.SnapshotData.PatternInfo;
 import dev.ae2lattice.net.SnapshotData.PatternState;
 import net.minecraft.world.item.ItemStack;
 
@@ -31,25 +32,29 @@ public final class SnapshotDelta {
         private boolean valid;
         private final Map<Integer, PatternState> states = new HashMap<>();
         private final Map<AEKey, KeyState> keys = new HashMap<>();
+        /** Total runs per step, as in the last structure sent. */
+        private final Map<Integer, Long> totals = new HashMap<>();
 
         /** The client's data is gone or outdated: the next snapshot is sent completely. */
         public void reset() {
             valid = false;
             states.clear();
             keys.clear();
+            totals.clear();
         }
 
         /** Developer check: is this exactly what the client has? @return what's wrong, or null */
         @Nullable
-        public String compare(boolean hasJob, long clientJob, int patterns, Map<Integer, PatternState> cs, Map<AEKey, KeyState> ck) {
+        public String compare(boolean hasJob, long clientJob, Map<Integer, PatternInfo> patterns, Map<Integer, PatternState> cs, Map<AEKey, KeyState> ck) {
             if (hasJob != valid) return "server " + (valid ? "sent a job" : "sent no job") + ", client " + (hasJob ? "has one" : "has none");
             if (!valid) return null;
             if (clientJob != jobUid) return "different job";
-            if (cs.size() != states.size() || patterns != states.size()) return cs.size() + " steps and " + patterns + " patterns, server sent " + states.size();
+            if (cs.size() != states.size() || patterns.size() != states.size()) return cs.size() + " steps and " + patterns.size() + " patterns, server sent " + states.size();
             if (ck.size() != keys.size()) return ck.size() + " items, server sent " + keys.size();
             int wrong = 0;
             for (var s : states.values()) if (cs.get(s.id()) == null || !isPredicted(cs.get(s.id()), s, 0)) wrong++;
             for (var k : keys.values()) if (!k.equals(ck.get(k.key()))) wrong++;
+            for (var p : patterns.values()) if (!Objects.equals(totals.get(p.id()), p.totalRuns())) wrong++;
             return wrong == 0 ? null : wrong + " values differ";
         }
 
@@ -63,10 +68,12 @@ public final class SnapshotDelta {
                 reset();
                 for (var s : full.states) states.put(s.id(), s);
                 for (var k : full.keys) keys.put(k.key(), k);
+                rememberTotals(full);
                 jobUid = full.jobUid;
                 valid = true;
                 return full;
             }
+            rememberTotals(full);
             var d = full.copyHeader();
             d.delta = true;
             d.ticks = ticks;
@@ -92,6 +99,12 @@ public final class SnapshotDelta {
                 }
             }
             return d;
+        }
+
+        private void rememberTotals(SnapshotData full) {
+            if (full.structure == null) return;
+            totals.clear();
+            for (var p : full.structure) totals.put(p.id(), p.totalRuns());
         }
     }
 
@@ -250,7 +263,7 @@ public final class SnapshotDelta {
     public static final class Mirror {
         private final Map<Integer, PatternState> states = new HashMap<>();
         private final Map<AEKey, KeyState> keys = new HashMap<>();
-        private int steps;
+        private final Map<Integer, Long> totals = new HashMap<>();
         long checked, wrong;
 
         public long wrong() {
@@ -271,14 +284,21 @@ public final class SnapshotDelta {
                 sent.write(buf);
                 biggest = Math.max(biggest, buf.writerIndex());
                 var got = SnapshotData.read(buf);
-                if (got.structure != null) steps = got.structure.size() + (got.moreStructure ? steps : 0);
+                if (got.structure != null) {
+                    if (!got.moreStructure) totals.clear();
+                    for (var p : got.structure) totals.put(p.id(), p.totalRuns());
+                }
                 apply(got, states, keys);
                 if (buf.readableBytes() != 0) wrong++;
                 buf.release();
                 sentSteps += sent.states.size();
                 sentKeys += sent.keys.size();
             }
-            if (steps != full.states.size()) wrong++;
+            if (totals.size() != full.states.size()) wrong++;
+            if (full.structure != null) for (var p : full.structure) {
+                checked++;
+                if (!Objects.equals(totals.get(p.id()), p.totalRuns())) wrong++;
+            }
             if (states.size() != full.states.size() || keys.size() != full.keys.size()) wrong++;
             for (var s : full.states) {
                 checked++;

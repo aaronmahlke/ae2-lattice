@@ -35,11 +35,22 @@ public final class JobTrack {
         var pt = patterns.get(d);
         if (pt == null) {
             pt = new PatternTrack(nextId++, d, ServerHooks.tick());
+            pt.totalRuns = totals.getOrDefault(d, 0L);
             patterns.put(d, pt);
             index(pt);
             structureVersion++;
         }
         return pt;
+    }
+
+    /**
+     * Runs per step at the moment AE2 accepted the job, before anything was handed out. Stays empty for a job that was
+     * already running when we first saw it (server restarted, CPU rebuilt): what it had done by then is unknown.
+     */
+    private final Map<IPatternDetails, Long> totals = new java.util.HashMap<>();
+
+    void total(IPatternDetails d, long runs) {
+        totals.put(d, runs);
     }
 
     /** Every item the job's steps make or use, in a fixed order; positions never change. */
@@ -99,6 +110,7 @@ public final class JobTrack {
     void onPush(IPatternDetails d, ICraftingProvider provider) {
         long now = ServerHooks.tick();
         var pt = track(d);
+        pt.pushes++;
         var f = pt.pushed(now);
         for (var key : f.remaining.keySet()) {
             var queue = waiting.computeIfAbsent(key, k -> new ArrayDeque<>());

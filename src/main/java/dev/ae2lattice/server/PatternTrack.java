@@ -30,6 +30,10 @@ public final class PatternTrack {
     long lastScanTick = Long.MIN_VALUE / 2;
     /** Last time output came back (or when the current wait started). Measured, not estimated. */
     long lastOutputTick;
+    /** How often the job runs this step altogether; 0 = unknown, see JobTrack.total(). */
+    long totalRuns;
+    /** Runs we saw being handed out. Only for the developer check of {@link #totalRuns}. */
+    long pushes;
 
     static final class InFlight {
         final PatternTrack owner;
