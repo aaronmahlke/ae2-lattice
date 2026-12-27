@@ -133,7 +133,22 @@ public final class LatticeBench {
     // world mode
 
     static final class WorldBench {
-        private static final String[] NAMES = { "grid view (tree closed)", "tree, fit all", "tree, 100%", "tree, 100% panning", "tree, at the biggest step" };
+        private static final String[] NAMES = { "grid view (tree closed)", "tree, fit all", "tree, 100%", "tree, 100% panning", "tree, at the biggest step",
+                "medium", "far", "very far, whole tree", "changing levels" };
+        /** Zooms of the last phase (at GUI scale 2), 0 = the whole tree. Passes every limit in both directions, and all at once. */
+        private static final float[] LEVELS = { 1, 0.52f, 0.27f, 0.1f, 0.27f, 0.52f, 1, 0, 0.52f, 0 };
+        /** Half of the changes come while the one before is still moving. */
+        private static final int[] LEVEL_TICKS = { 12, 3 };
+        private static int levelIndex, levelWait;
+
+        private static void changeLevel() {
+            if (--levelWait > 0) return;
+            float z = LEVELS[levelIndex % LEVELS.length];
+            levelWait = LEVEL_TICKS[levelIndex / LEVELS.length % 2];
+            levelIndex++;
+            if (z == 0) TreeOverlay.benchView(true);
+            else TreeOverlay.benchZoom(z, 0.3f, 0.5f);
+        }
         private static final long WARM_NS = 4_000_000_000L;
         private static final long MEASURE_NS = (long) (DevMode.intParam("seconds", 15) * 1e9);
         private static int state, ticks, phase = -1, lastCount = -1, stableTicks;
@@ -189,8 +204,8 @@ public final class LatticeBench {
                             .append(", lines ").append(m.edges.size()).append(", window ")
                             .append(mc.getWindow().getWidth()).append('x').append(mc.getWindow().getHeight())
                             .append(" gui ").append(mc.getWindow().getGuiScale()).append('\n');
-                    out.append(String.format("%-26s %7s %7s %7s %7s %7s | %8s %8s %8s | %8s %8s %8s %8s %8s%n",
-                            "phase", "fps", "avg", "p50", "p99", "max", "overlay", "apply/s", "decode/s",
+                    out.append(String.format("%-26s %7s %7s %7s %7s %7s | %8s %8s %8s %8s | %8s %8s %8s %8s %8s%n",
+                            "phase", "fps", "avg", "p50", "p99", "max", "overlay", "ovl max", "apply/s", "decode/s",
                             "srv/tick", "build/t", "enc/t", "hooks/t", "KB/pkt"));
                     state = 2;
                     nextPhase();
@@ -198,6 +213,7 @@ public final class LatticeBench {
                 case 2 -> {
                     var server = mc.getSingleplayerServer();
                     long now = System.nanoTime();
+                    if (phase == 8) changeLevel();
                     if (!measuring && now - phaseStart > WARM_NS) {
                         measuring = true;
                         Perf.reset();
@@ -210,10 +226,10 @@ public final class LatticeBench {
                         long ticksRun = Math.max(1, server.getTickCount() - serverTick0);
                         double sum = 0;
                         for (long v : a) sum += v;
-                        out.append(String.format("%-26s %7.1f %7.2f %7.2f %7.2f %7.2f | %8.3f %8.2f %8.2f | %8.3f %8.3f %8.3f %8.3f %8.1f%n",
+                        out.append(String.format("%-26s %7.1f %7.2f %7.2f %7.2f %7.2f | %8.3f %8.2f %8.2f %8.2f | %8.3f %8.3f %8.3f %8.3f %8.1f%n",
                                 NAMES[phase], a.length / secs, a.length == 0 ? 0 : sum / a.length / 1e6,
                                 Frames.pct(a, 0.5), Frames.pct(a, 0.99), Frames.pct(a, 1.0),
-                                a.length == 0 ? 0 : Perf.overlayNs / 1e6 / a.length,
+                                a.length == 0 ? 0 : Perf.overlayNs / 1e6 / a.length, Perf.overlayMaxNs / 1e6,
                                 Perf.applyNs / 1e6 / secs, Perf.decodeNs / 1e6 / secs,
                                 Perf.serverTickNs / 1e6 / ticksRun, Perf.buildNs / 1e6 / ticksRun,
                                 Perf.encodeNs / 1e6 / ticksRun, Perf.hookNs / 1e6 / ticksRun,
@@ -222,6 +238,7 @@ public final class LatticeBench {
                         net.minecraft.client.Screenshot.grab(mc.gameDirectory, "lattice-"
                                 + DevMode.param("label", "run").replaceAll("[^A-Za-z0-9]+", "_") + "-" + phase + ".png",
                                 mc.getMainRenderTarget(), msg -> {});
+                        out.append("      level: ").append(TreeOverlay.benchLevel()).append('\n');
                         if (Perf.SECTIONS) out.append(Perf.sections(ticksRun)).append(Perf.frameSections(Math.max(1, a.length)))
                                 .append("    visible: ").append(TreeOverlay.benchVisible()).append('\n');
                         out.append(String.format("      worst single server tick: %.1f ms%n", Perf.serverMaxNs / 1e6));
@@ -279,6 +296,9 @@ public final class LatticeBench {
             TreeOverlay.benchPan = phase == 3;
             if (phase >= 1) TreeOverlay.benchView(phase == 1);
             if (phase == 4) TreeOverlay.benchHub();
+            if (phase == 5) TreeOverlay.benchZoom(0.52f, 0.3f, 0.5f);
+            if (phase == 6) TreeOverlay.benchZoom(0.27f, 0.3f, 0.5f);
+            if (phase == 7) TreeOverlay.benchView(true);
         }
 
         private static void finish() {

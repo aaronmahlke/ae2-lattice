@@ -75,6 +75,24 @@ final class ChaosBench {
         idle(5);
     }
 
+    /** Smoothly out until the whole tree is visible and back in, over all levels. */
+    private static void sweepZoom(int ticks) {
+        double t = 0.5 - 0.5 * Math.cos(tick / (double) ticks * 2 * Math.PI);
+        TreeOverlay.benchZoom((float) Math.exp(Math.log(1.1) * (1 - t) + Math.log(0.05) * t), 0.4f, 0.5f);
+    }
+
+    /** One look at every level, settled. */
+    private static void levels(String when) {
+        String[] names = { "close", "medium", "far", "veryfar" };
+        float[] zooms = { 1, 0.52f, 0.27f, 0.1f };
+        for (int i = 0; i < 4; i++) {
+            float z = zooms[i];
+            run("", 1, () -> TreeOverlay.benchZoom(z, 0.4f, 0.5f));
+            idle(12);
+            shot(when + "-" + names[i]);
+        }
+    }
+
     private static CraftingStatusMenu menu() {
         var mc = Minecraft.getInstance();
         return mc.player != null && mc.player.containerMenu instanceof CraftingStatusMenu sm ? sm : null;
@@ -140,8 +158,28 @@ final class ChaosBench {
         run("random zoom and pan", 200, () -> TreeOverlay.benchCamera(0.3f + rnd.nextFloat() * 2.7f, rnd.nextFloat(), rnd.nextFloat()));
         check("wild zooming");
 
+        run("zoom through all levels", 160, () -> sweepZoom(80));
+        run("jump over levels every 2 ticks", 80, () -> {
+            if (tick % 2 == 0) TreeOverlay.benchZoom(new float[] { 1, 0.1f, 0.52f, 0.27f }[rnd.nextInt(4)], rnd.nextFloat(), rnd.nextFloat());
+        });
+        run("zoom out beyond the whole tree", 40, () -> TreeOverlay.benchCamera(0.05f / (1 + tick), 0.5f, 0.5f));
+        check("zooming through all levels");
+        expect("every step knows its total", () -> ClientState.MODEL.patterns.values().stream().allMatch(p -> p.totalRuns() > 0));
+        expect("no step finished more runs than it has", () -> ClientState.MODEL.nodes.stream()
+                .allMatch(n -> ClientState.MODEL.finishedRuns(n) <= n.totalRuns));
+        levels("running");
+        run("", 1, () -> TreeOverlay.benchView(true));
+        idle(12);
+        shot("whole-tree");
+
         server("job2");
         idle(30);
+        run("switch CPU while zooming", 120, () -> {
+            sweepZoom(30);
+            if (tick % 5 == 0) selectCpu(tick / 5 % 2);
+        });
+        idle(20);
+        check("switching CPUs while zooming");
         run("switch CPU every 2 ticks", 80, () -> {
             if (tick % 2 == 0) selectCpu(tick / 2 % 2);
         });
