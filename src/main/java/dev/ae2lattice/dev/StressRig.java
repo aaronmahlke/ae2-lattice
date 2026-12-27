@@ -135,6 +135,7 @@ public final class StressRig {
         } catch (Throwable t) {
             status = "failed: " + t;
             Lattice.LOG.error("Lattice stress rig: build failed", t);
+            finish(); // restores AE2's channel mode
             rig = null;
         }
     }
@@ -327,6 +328,7 @@ public final class StressRig {
         } catch (Throwable t) {
             status = "failed: " + t;
             Lattice.LOG.error("Lattice stress rig failed", t);
+            finish(); // restores AE2's channel mode
             rig = null;
         }
     }
@@ -396,6 +398,7 @@ public final class StressRig {
             for (var e : plan.missingItems()) missing.append(' ').append(e.getKey()).append('x').append(e.getLongValue());
             status = "failed: plan is missing" + missing;
             Lattice.LOG.error("Lattice stress rig: {}", status);
+            finish(); // restores AE2's channel mode
             rig = null;
             return;
         }
@@ -414,6 +417,7 @@ public final class StressRig {
         if (!res.successful()) {
             status = "failed: submit " + res.errorCode() + " (" + plan.bytes() + " bytes)";
             Lattice.LOG.error("Lattice stress rig: {}", status);
+            finish(); // restores AE2's channel mode
             rig = null;
             return;
         }

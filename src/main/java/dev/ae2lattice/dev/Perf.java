@@ -10,6 +10,8 @@ public final class Perf {
     // ---- server thread
     /** Time spent in Lattice's per-tick server work (snapshot build + packet encode + send). */
     public static long serverTickNs;
+    /** Part of serverTickNs spent building snapshots (the rest is encoding + sending). */
+    public static long buildNs;
     /** Time spent in Lattice's AE2 hooks (push / return / finish observers). */
     public static long hookNs;
     public static long hookCalls;
@@ -25,7 +27,7 @@ public final class Perf {
     public static long overlayNs;
 
     public static synchronized void reset() {
-        serverTickNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
+        serverTickNs = buildNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
         decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = 0;
     }
 

@@ -181,9 +181,9 @@ public final class LatticeBench {
                             .append(", lines ").append(m.edges.size()).append(", window ")
                             .append(mc.getWindow().getWidth()).append('x').append(mc.getWindow().getHeight())
                             .append(" gui ").append(mc.getWindow().getGuiScale()).append('\n');
-                    out.append(String.format("%-26s %7s %7s %7s %7s %7s | %8s %8s %8s | %8s %8s %8s %8s%n",
+                    out.append(String.format("%-26s %7s %7s %7s %7s %7s | %8s %8s %8s | %8s %8s %8s %8s %8s%n",
                             "phase", "fps", "avg", "p50", "p99", "max", "overlay", "apply/s", "decode/s",
-                            "srv/tick", "hooks/t", "KB/pkt", "mspt"));
+                            "srv/tick", "build/t", "enc/t", "hooks/t", "KB/pkt"));
                     state = 2;
                     nextPhase();
                 }
@@ -202,14 +202,14 @@ public final class LatticeBench {
                         long ticksRun = Math.max(1, server.getTickCount() - serverTick0);
                         double sum = 0;
                         for (long v : a) sum += v;
-                        out.append(String.format("%-26s %7.1f %7.2f %7.2f %7.2f %7.2f | %8.3f %8.2f %8.2f | %8.3f %8.3f %8.1f %8.2f%n",
+                        out.append(String.format("%-26s %7.1f %7.2f %7.2f %7.2f %7.2f | %8.3f %8.2f %8.2f | %8.3f %8.3f %8.3f %8.3f %8.1f%n",
                                 NAMES[phase], a.length / secs, a.length == 0 ? 0 : sum / a.length / 1e6,
                                 Frames.pct(a, 0.5), Frames.pct(a, 0.99), Frames.pct(a, 1.0),
                                 a.length == 0 ? 0 : Perf.overlayNs / 1e6 / a.length,
                                 Perf.applyNs / 1e6 / secs, Perf.decodeNs / 1e6 / secs,
-                                (Perf.serverTickNs) / 1e6 / ticksRun, Perf.hookNs / 1e6 / ticksRun,
-                                Perf.packetsSent == 0 ? 0 : Perf.bytesSent / 1024.0 / Perf.packetsSent,
-                                server.getAverageTickTime()));
+                                Perf.serverTickNs / 1e6 / ticksRun, Perf.buildNs / 1e6 / ticksRun,
+                                Perf.encodeNs / 1e6 / ticksRun, Perf.hookNs / 1e6 / ticksRun,
+                                Perf.packetsSent == 0 ? 0 : Perf.bytesSent / 1024.0 / Perf.packetsSent));
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
                     }

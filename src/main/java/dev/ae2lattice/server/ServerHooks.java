@@ -97,7 +97,9 @@ public final class ServerHooks {
             }
             try {
                 var cpu = ((CraftingCPUMenuAccessor) (Object) menu).ae2lattice$getCpu();
+                long b0 = dev.ae2lattice.dev.Perf.ON ? System.nanoTime() : 0;
                 var data = SnapshotBuilder.build(cpu, entry.getValue());
+                if (dev.ae2lattice.dev.Perf.ON) dev.ae2lattice.dev.Perf.buildNs += System.nanoTime() - b0;
                 if (data != null) LatticeNetwork.sendTo(player, data);
             } catch (Throwable t) {
                 Lattice.LOG.warn("Lattice: failed to build snapshot", t);
