@@ -19,6 +19,30 @@ public final class Perf {
     public static long bytesSent;
     public static long encodeNs;
 
+    // ---- where a snapshot build spends its time (bench marker with sections=1; adds timer overhead)
+    public static final boolean SECTIONS = ON && DevMode.intParam("sections", 0) != 0;
+    private static final java.util.Map<String, long[]> SECTION_NS = new java.util.LinkedHashMap<>();
+    private static long lapAt;
+
+    public static void lapStart() {
+        if (SECTIONS) lapAt = System.nanoTime();
+    }
+
+    /** Books the time since the previous lap under this name. Server thread only. */
+    public static void lap(String name) {
+        if (!SECTIONS) return;
+        long now = System.nanoTime();
+        SECTION_NS.computeIfAbsent(name, k -> new long[1])[0] += now - lapAt;
+        lapAt = System.nanoTime();
+    }
+
+    public static String sections(double ticks) {
+        var sb = new StringBuilder();
+        SECTION_NS.forEach((k, v) -> sb.append(String.format("    %-14s %8.3f ms/tick%n", k, v[0] / 1e6 / ticks)));
+        SECTION_NS.values().forEach(v -> v[0] = 0);
+        return sb.toString();
+    }
+
     // ---- client
     public static long decodeNs;
     public static long packetsReceived;
@@ -29,6 +53,7 @@ public final class Perf {
     public static synchronized void reset() {
         serverTickNs = buildNs = hookNs = hookCalls = packetsSent = bytesSent = encodeNs = 0;
         decodeNs = packetsReceived = bytesReceived = applyNs = overlayNs = 0;
+        SECTION_NS.values().forEach(v -> v[0] = 0);
     }
 
     public static synchronized void addDecode(long ns, int bytes) {

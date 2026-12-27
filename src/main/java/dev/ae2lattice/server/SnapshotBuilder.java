@@ -15,6 +15,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
+import dev.ae2lattice.dev.Perf;
 import dev.ae2lattice.mixin.CraftingCpuLogicAccessor;
 import dev.ae2lattice.mixin.ExecutingCraftingJobAccessor;
 import dev.ae2lattice.mixin.TaskProgressAccessor;
@@ -56,9 +57,12 @@ final class SnapshotBuilder {
         var jt = LatticeTracker.get(cpu);
         if (jt == null) return null;
 
+        Perf.lapStart();
         var tasks = ja.ae2lattice$getTasks();
         for (var d : tasks.keySet()) jt.track(d);
+        Perf.lap("track");
         recoverUnseenSteps(cpu, jt);
+        Perf.lap("recover");
 
         var d = new SnapshotData();
         d.hasJob = true;
@@ -86,6 +90,7 @@ final class SnapshotBuilder {
 
         var server = cpu.getLevel() != null ? cpu.getLevel().getServer() : null;
         Set<AEKey> keys = new LinkedHashSet<>();
+        Perf.lap("structure");
         for (var pt : jt.patterns.values()) {
             var tp = tasks.get(pt.details);
             long remainingRuns = tp == null ? 0 : ((TaskProgressAccessor) tp).ae2lattice$getValue();
@@ -103,14 +108,17 @@ final class SnapshotBuilder {
                 scanProviders(cpu, pt);
             }
 
+            Perf.lap("scan");
             // Which CPU does AE2 hand this item's outputs to next? (its own order: first CPU still waiting for it)
             var servedBy = primary == null || inMachines <= 0 ? null : firstWaitingCpu(cpu, primary.what());
             boolean otherCpuFirst = servedBy != null && servedBy != cpu;
 
+            Perf.lap("firstCpu");
             // Ask each machine about itself. Nothing here is estimated.
             var machines = new ArrayList<MachineInfo>(pt.machines.size());
             for (var m : pt.machines.values()) {
                 var r = MachineProbe.probe(server, m.dim, m.pos);
+                Perf.lap("probe");
                 var state = r.state();
                 var prov = m.provider.get();
                 // The pattern provider holding items it couldn't insert is a fact about the provider, not a guess.
@@ -126,9 +134,11 @@ final class SnapshotBuilder {
                     if (!r.making().isEmpty()) busyWith = new ItemStack(r.making().iterator().next());
                     else if (r.consuming() != null) busyWith = new ItemStack(r.consuming());
                 }
+                Perf.lap("target");
                 // Slot contents only for steps that still have work (keeps packets small on big jobs).
                 var inv = (inMachines > 0 || remainingRuns > 0)
                         ? InventoryReader.read(server, m.dim, m.pos) : List.<SnapshotData.InvGroup>of();
+                Perf.lap("inventory");
                 machines.add(new MachineInfo(m.pos, m.dim.location(), m.icon, m.name, state,
                         r.progress(), r.maxProgress(), r.reason(), target, busyWith, inv,
                         (inMachines > 0 || remainingRuns > 0) ? r.recipe() : List.<SnapshotData.InvGroup>of(),
@@ -147,20 +157,44 @@ final class SnapshotBuilder {
             }
         }
 
+        Perf.lap("keyset");
         var all = new KeyCounter();
         logic.getAllItems(all);
         for (var e : all) keys.add(e.getKey());
         if (d.finalOutput != null) keys.add(d.finalOutput.what());
 
-        for (var k : keys) {
-            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), logic.getPendingOutputs(k)));
+        // Same numbers as logic.getPendingOutputs(k), but that walks every task for every key (steps x keys).
+        // Adding them up in one pass over the tasks keeps huge jobs cheap.
+        var pending = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey>(tasks.size() * 2);
+        for (var e : tasks.entrySet()) {
+            long runs = ((TaskProgressAccessor) e.getValue()).ae2lattice$getValue();
+            for (var o : e.getKey().getOutputs()) if (o != null) pending.addTo(o.what(), o.amount() * runs);
         }
+        Perf.lap("pending");
+        for (var k : keys) {
+            d.keys.add(new KeyState(k, logic.getStored(k), logic.getWaitingFor(k), pending.getLong(k)));
+        }
+        Perf.lap("amounts");
+        if (VERIFY) verifyPending(logic, d);
 
         d.events = jt.eventsSince(sub.eventSeq);
         sub.eventSeq = jt.lastSeq();
         sub.logState("job running, " + jt.patterns.size() + " pattern(s), output "
                 + (d.finalOutput != null ? d.finalOutput.what().getId() : "?"));
         return d;
+    }
+
+    /** Developer check (bench marker with verify=1): our numbers must equal AE2's own. Slow, never on for players. */
+    private static final boolean VERIFY = dev.ae2lattice.dev.DevMode.ENABLED
+            && dev.ae2lattice.dev.DevMode.intParam("verify", 0) != 0;
+    private static long verified, mismatched;
+
+    private static void verifyPending(appeng.crafting.execution.CraftingCpuLogic logic, SnapshotData d) {
+        for (var k : d.keys) {
+            verified++;
+            if (k.pending() != logic.getPendingOutputs(k.key())) mismatched++;
+        }
+        dev.ae2lattice.Lattice.LOG.info("Lattice verify: pending outputs {} checked, {} mismatched", verified, mismatched);
     }
 
     /** Mirrors AE2's CraftingService.insertIntoCpus: returned items go to the first CPU (in its set order) waiting. */

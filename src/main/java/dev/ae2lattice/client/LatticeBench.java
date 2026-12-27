@@ -210,6 +210,7 @@ public final class LatticeBench {
                                 Perf.serverTickNs / 1e6 / ticksRun, Perf.buildNs / 1e6 / ticksRun,
                                 Perf.encodeNs / 1e6 / ticksRun, Perf.hookNs / 1e6 / ticksRun,
                                 Perf.packetsSent == 0 ? 0 : Perf.bytesSent / 1024.0 / Perf.packetsSent));
+                        if (Perf.SECTIONS) out.append(Perf.sections(ticksRun));
                         Lattice.LOG.info("Lattice bench: {} done", NAMES[phase]);
                         nextPhase();
                     }
