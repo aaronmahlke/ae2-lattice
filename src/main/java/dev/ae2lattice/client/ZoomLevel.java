@@ -10,10 +10,11 @@ import dev.ae2lattice.Theme;
 final class ZoomLevel {
     static final int CLOSE = 0, MEDIUM = 1, FAR = 2, VERY_FAR = 3;
 
-    /** Screen pixels per tree unit (zoom x GUI scale) below which the next level starts. */
+    /**
+     * Screen pixels per tree unit (zoom x GUI scale) below which the next level starts. The same in both directions, so
+     * scrolling back shows the same again; the zoom only changes in whole steps, so nothing can flicker at a limit.
+     */
     private static final float[] LIMITS = { 1.4f, 0.76f, 0.34f };
-    /** The limit has to be passed by this much, so staying around it doesn't flicker. */
-    private static final float SLACK = 0.04f;
     private static final float SECONDS = 0.22f;
 
     /** The level for the current zoom; {@link #at} is on its way there. */
@@ -25,16 +26,33 @@ final class ZoomLevel {
 
     /** @param snap no animation */
     void update(float size, long now, boolean snap) {
-        float slack = snap ? 0 : SLACK;
-        if (snap) target = CLOSE;
-        while (target < VERY_FAR && size < LIMITS[target] * (1 - slack)) target++;
-        while (target > CLOSE && size >= LIMITS[target - 1] * (1 + slack)) target--;
+        while (target < VERY_FAR && size < LIMITS[target]) target++;
+        while (target > CLOSE && size >= LIMITS[target - 1]) target--;
         float left = target - position;
         // several levels at once take only a little longer than one
         float step = Math.max(0, Math.min(100, now - last)) / 1000f / SECONDS * Math.max(1, Math.abs(left));
         last = now;
         position = snap || Math.abs(left) <= step ? target : position + Math.copySign(step, left);
         ease();
+    }
+
+    /** Developer check: scrolling out and back in shows the same level at every step, wherever it starts. */
+    static boolean sameBothWays() {
+        for (float start = 0.5f; start < 9; start *= 1.003f) {
+            var level = new ZoomLevel();
+            var out = new int[40];
+            float size = start;
+            for (int i = 0; i < out.length; i++, size *= 1 / TreeOverlay.ZOOM_STEP) {
+                level.update(size, i * 20L, false);
+                out[i] = level.target;
+            }
+            for (int i = out.length - 1; i >= 0; i--) {
+                size *= TreeOverlay.ZOOM_STEP;
+                level.update(size, 2000 - i * 20L, false);
+                if (level.target != out[i]) return false;
+            }
+        }
+        return true;
     }
 
     /** Leaves out the levels before this one, if we're only passing through them. */

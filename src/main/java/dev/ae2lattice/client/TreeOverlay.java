@@ -65,6 +65,8 @@ public final class TreeOverlay {
     private static boolean needFit = true;
     /** Zoomed out by at least this much on any job; further if that's what it takes to see all of it. */
     private static final float MIN_ZOOM = 0.05f, SMALLEST_ZOOM = 0.002f;
+    /** One notch of the mouse wheel. */
+    static final float ZOOM_STEP = 1.12f;
     private static final ZoomLevel level = new ZoomLevel();
     /** Another tree is about to be shown: start at its zoom level instead of moving there. */
     private static boolean snapLevel = true;
@@ -1679,7 +1681,7 @@ public final class TreeOverlay {
             return;
         }
         if (!inGraph(mx, my)) return;
-        float nz = Math.max(minZoom(), Math.min(3f, zoom * (e.getScrollDelta() > 0 ? 1.12f : 1 / 1.12f)));
+        float nz = Math.max(minZoom(), Math.min(3f, zoom * (e.getScrollDelta() > 0 ? ZOOM_STEP : 1 / ZOOM_STEP)));
         // zoom around the cursor
         float wx = (float) ((mx - gx0) / zoom + camX), wy = (float) ((my - gy0) / zoom + camY);
         zoom = nz;

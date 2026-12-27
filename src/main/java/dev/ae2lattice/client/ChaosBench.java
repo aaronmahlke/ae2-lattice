@@ -172,6 +172,7 @@ final class ChaosBench {
         });
         run("zoom out beyond the whole tree", 40, () -> TreeOverlay.benchCamera(0.05f / (1 + tick), 0.5f, 0.5f));
         check("zooming through all levels");
+        expect("scrolling out and back in shows the same levels", ZoomLevel::sameBothWays);
         expect("every step knows its total", () -> ClientState.MODEL.patterns.values().stream().allMatch(p -> p.totalRuns() > 0));
         expect("no step finished more runs than it has", () -> ClientState.MODEL.nodes.stream()
                 .allMatch(n -> ClientState.MODEL.finishedRuns(n) <= n.totalRuns));
